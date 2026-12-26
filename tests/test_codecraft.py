@@ -20,9 +20,13 @@ import context_guard  # noqa: E402
 import ctxpack  # noqa: E402
 import difffuzz  # noqa: E402
 import env_probe  # noqa: E402
+import flight_recorder  # noqa: E402
 import memory  # noqa: E402
 import post_edit_check  # noqa: E402
 import quick_audit  # noqa: E402
+import receipt  # noqa: E402
+import repo_dna  # noqa: E402
+import shadow_txn  # noqa: E402
 import skeleton  # noqa: E402
 import symindex  # noqa: E402
 import telemetry  # noqa: E402
@@ -274,6 +278,57 @@ class CodeCraftTests(unittest.TestCase):
             bis = bisect_auto.bisect_regression(repo, good, f"{sys.executable} test_m.py")
             self.assertTrue(bis["found"])
             self.assertEqual(bis["culprit"]["subject"], "bad")
+
+    def test_v10_txn_dna_trace_and_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Shadow txn preserves pre-existing human dirty/untracked WIP
+            repo = root / "txn_repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, stdout=subprocess.DEVNULL, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+            (repo / "a.py").write_text("X = 1\n")
+            (repo / "wip.py").write_text("W = 1\n")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, stdout=subprocess.DEVNULL, check=True)
+            (repo / "wip.py").write_text("W = 999\n")
+            (repo / "untracked.txt").write_text("keep me\n")
+            t0 = shadow_txn.begin_txn(repo, label="test")
+            (repo / "a.py").write_text("BROKEN\n")
+            (repo / "junk.py").write_text("remove me\n")
+            d = shadow_txn.diff_txn(repo, t0["id"])
+            self.assertIn("a.py", d["diff"])
+            self.assertNotIn("wip.py", d["diff"])
+            shadow_txn.rollback_txn(repo, t0["id"])
+            self.assertEqual((repo / "a.py").read_text(), "X = 1\n")
+            self.assertEqual((repo / "wip.py").read_text(), "W = 999\n")
+            self.assertEqual((repo / "untracked.txt").read_text(), "keep me\n")
+            self.assertFalse((repo / "junk.py").exists())
+
+            # 2. Repo DNA layer boundary detection
+            dna_repo = root / "dna"
+            (dna_repo / "ui").mkdir(parents=True)
+            (dna_repo / "core").mkdir(parents=True)
+            for i in range(4):
+                (dna_repo / f"core/c{i}.py").write_text(f"def c{i}(): return {i}\n")
+                (dna_repo / f"ui/u{i}.py").write_text(f"from core.c{i} import c{i}\n")
+            layers = repo_dna.mine_layer_boundaries(dna_repo)
+            self.assertTrue(any(b["forbidden_reverse"] == "core -/-> ui" for b in layers["inferred_boundaries"]))
+
+            # 3. Flight recorder captures upstream variable cause
+            bug_py = root / "bug_trace.py"
+            bug_py.write_text("def f():\n    rate = None\n    return 10 * rate\nf()\n")
+            tr = flight_recorder.trace_python(root, [str(bug_py)])
+            self.assertTrue(tr["captured_exception"])
+            self.assertIn("rate=None", tr["report"])
+
+            # 4. ROI receipt card
+            lp = root / "usage.jsonl"
+            telemetry.record_event("mcp", "codecraft_skeleton", 6.0, ok=True, tokens_saved=5000, log_path=lp)
+            rec = receipt.build_receipt(lp)
+            self.assertIn("CODECRAFT ROI RECEIPT", rec["card"])
+            self.assertEqual(rec["tokens_saved_est"], 5000)
 
     def test_mcp_stdio_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:

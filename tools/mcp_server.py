@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CodeCraft Zero-Dependency JSON-RPC 2.0 Stdio MCP Server (v0.3 — 7 consolidated tools + telemetry)."""
+"""CodeCraft Zero-Dependency JSON-RPC 2.0 Stdio MCP Server (v1.0 — 7 consolidated tools, 19 actions)."""
 
 from __future__ import annotations
 
@@ -17,15 +17,19 @@ import anchor_check  # noqa: E402
 import bisect_auto  # noqa: E402
 import ctxpack  # noqa: E402
 import difffuzz  # noqa: E402
+import flight_recorder  # noqa: E402
 import memory  # noqa: E402
 import quick_audit  # noqa: E402
+import receipt  # noqa: E402
+import repo_dna  # noqa: E402
+import shadow_txn  # noqa: E402
 import skeleton  # noqa: E402
 import symindex  # noqa: E402
 import telemetry  # noqa: E402
 import testselect  # noqa: E402
 import triage  # noqa: E402
 
-SERVER_INFO = {"name": "codecraft", "version": "0.5.0"}
+SERVER_INFO = {"name": "codecraft", "version": "1.0.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
@@ -44,34 +48,34 @@ TOOLS = [
     },
     {
         "name": "codecraft_explore",
-        "description": "Navigate repositories via incremental SQLite FTS5: 'search' symbols, trace transitive 'impact' callers/tests, or 'pack' token-budgeted context.",
+        "description": "Navigate & understand repos: 'search' symbols, trace transitive 'impact' callers/tests, 'pack' token-budgeted context, or mine 'dna' (layer boundaries & git co-change companions).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["search", "impact", "pack"]},
+                "action": {"type": "string", "enum": ["search", "impact", "pack", "dna"]},
                 "repo": {"type": "string", "description": "Repository root path"},
-                "query": {"type": "string", "description": "Symbol name, search query, or traceback snippet"},
-                "depth": {"type": "integer", "default": 2, "description": "Hop depth for 'impact'"},
-                "limit": {"type": "integer", "default": 15, "description": "Max hits for 'search'"},
-                "budget_tokens": {"type": "integer", "default": 3000, "description": "Token cap for 'pack'"},
+                "query": {"type": "string", "description": "Symbol, search query, traceback, or target rel_path for 'dna'"},
+                "depth": {"type": "integer", "default": 2},
+                "limit": {"type": "integer", "default": 15},
+                "budget_tokens": {"type": "integer", "default": 3000},
+                "max_commits": {"type": "integer", "default": 300},
             },
-            "required": ["action", "repo", "query"],
+            "required": ["action", "repo"],
         },
     },
     {
         "name": "codecraft_verify",
-        "description": "Verify edits fast: 'verify_anchors' dry-runs batch targets, 'audit' runs <15ms bug-pattern scan, 'select_tests' picks minimal git-diff tests, 'difffuzz' fuzzes pure functions.",
+        "description": "Verify edits fast: 'verify_anchors' dry-runs batch targets, 'audit' runs <15ms bug/HTML/WebGL scan, 'select_tests' picks minimal git-diff tests, 'difffuzz' fuzzes Python & JS/TS callables.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["verify_anchors", "audit", "select_tests", "difffuzz"]},
-                "repo": {"type": "string", "default": ".", "description": "Repo root for 'select_tests'"},
-                "target": {"type": "string", "description": "File/dir for 'audit' or 'file.py:func' for 'difffuzz'"},
-                "ref": {"type": "string", "description": "Git ref for 'select_tests' or reference callable for 'difffuzz'"},
-                "dec": {"type": "string", "description": "Decoder callable for 'difffuzz' roundtrip mode"},
+                "repo": {"type": "string", "default": "."},
+                "target": {"type": "string"},
+                "ref": {"type": "string"},
+                "dec": {"type": "string"},
                 "edits": {
                     "type": "array",
-                    "description": "Batch [{path, target}] list for 'verify_anchors'",
                     "items": {
                         "type": "object",
                         "properties": {"path": {"type": "string"}, "target": {"type": "string"}},
@@ -88,31 +92,37 @@ TOOLS = [
         },
     },
     {
-        "name": "codecraft_triage",
-        "description": "Compress noisy stack traces or compiler/test failure logs (~97% token cut) into exact repo-local code windows and recent git diffs.",
+        "name": "codecraft_debug",
+        "description": "Diagnose failures fast: 'triage' compresses noisy logs/tracebacks (~97% cut), 'trace' runs zero-print flight recorder capturing pre-crash variable state, 'bisect' runs non-destructive worktree git bisect.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "raw_log": {"type": "string"},
+                "action": {"type": "string", "enum": ["triage", "trace", "bisect"]},
                 "repo": {"type": "string", "default": "."},
+                "raw_log": {"type": "string", "description": "Noisy failure log for 'triage'"},
                 "radius": {"type": "integer", "default": 4},
+                "target_argv": {"type": "array", "items": {"type": "string"}, "description": "Python script or ['-m', 'unittest', ...] for 'trace'"},
+                "max_events": {"type": "integer", "default": 25},
+                "good_ref": {"type": "string", "description": "Known-good git ref for 'bisect'"},
+                "bad_ref": {"type": "string", "default": "HEAD"},
+                "check_cmd": {"type": "string", "description": "Shell command exiting 0 on good commit for 'bisect'"},
+                "timeout": {"type": "integer", "default": 30},
             },
-            "required": ["raw_log"],
+            "required": ["action"],
         },
     },
     {
-        "name": "codecraft_bisect",
-        "description": "Run non-destructive git bisect in a temporary worktree to pinpoint the exact breaking commit + triaged failure packet.",
+        "name": "codecraft_txn",
+        "description": "Dirty-tree-safe atomic edit transactions using hidden git trees (zero git log commits): 'begin' snapshot, 'diff' agent-only changes, 'rollback' preserving human WIP, or 'drop'.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "repo": {"type": "string"},
-                "good_ref": {"type": "string"},
-                "check_cmd": {"type": "string", "description": "Shell command exiting 0 on good commit"},
-                "bad_ref": {"type": "string", "default": "HEAD"},
-                "timeout": {"type": "integer", "default": 30},
+                "action": {"type": "string", "enum": ["begin", "diff", "rollback", "drop"]},
+                "repo": {"type": "string", "default": "."},
+                "id": {"type": "string", "description": "Optional transaction id (defaults to latest)"},
+                "label": {"type": "string", "default": ""},
             },
-            "required": ["repo", "good_ref", "check_cmd"],
+            "required": ["action"],
         },
     },
     {
@@ -136,8 +146,15 @@ TOOLS = [
     },
     {
         "name": "codecraft_stats",
-        "description": "Return cumulative CodeCraft telemetry (tool/hook counts, latency, catches, and estimated tokens saved).",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "Telemetry & proof: 'summary' JSON stats, 'receipt' shareable ROI card, or 'bench' 1-command read-only benchmark on a repo.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["summary", "receipt", "bench"], "default": "receipt"},
+                "repo": {"type": "string", "description": "Repo path for 'bench'"},
+                "usd_per_1m_tokens": {"type": "number", "default": 3.0},
+            },
+        },
     },
 ]
 
@@ -170,7 +187,7 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             act = args["action"]
             metric_name = f"{name}:{act}"
             repo = Path(args["repo"])
-            query = args["query"]
+            query = args.get("query") or ""
             if act == "search":
                 res = symindex.search_symbols(repo, query, limit=int(args.get("limit", 15)))
                 return json.dumps(res, indent=2), False
@@ -180,6 +197,11 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             if act == "pack":
                 res = ctxpack.pack_context(repo, query, budget_tokens=int(args.get("budget_tokens", 3000)))
                 return res["packed_context"] or "(no matching context found)", False
+            if act == "dna":
+                res = repo_dna.analyze_repo_dna(
+                    repo, target_file=query or None, max_commits=int(args.get("max_commits", 300))
+                )
+                return json.dumps(res, indent=2), False
             is_err = True
             return f"Unknown explore action: {act}", True
 
@@ -211,20 +233,48 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             is_err = True
             return f"Unknown verify action: {act}", True
 
-        if name == "codecraft_triage":
-            res = triage.triage_log(args["raw_log"], repo=Path(args.get("repo", ".")), radius=int(args.get("radius", 4)))
-            tokens_saved = max(0, res["raw_tokens"] - res["packet_tokens"])
-            return res["packet"], False
+        if name == "codecraft_debug":
+            act = args["action"]
+            metric_name = f"{name}:{act}"
+            repo = Path(args.get("repo", "."))
+            if act == "triage":
+                res = triage.triage_log(args["raw_log"], repo=repo, radius=int(args.get("radius", 4)))
+                tokens_saved = max(0, res["raw_tokens"] - res["packet_tokens"])
+                return res["packet"], False
+            if act == "trace":
+                res = flight_recorder.trace_python(
+                    repo,
+                    list(args["target_argv"]),
+                    max_events=int(args.get("max_events", 25)),
+                    timeout=int(args.get("timeout", 20)),
+                )
+                return res["report"], False
+            if act == "bisect":
+                res = bisect_auto.bisect_regression(
+                    repo,
+                    args["good_ref"],
+                    args["check_cmd"],
+                    bad_ref=args.get("bad_ref", "HEAD"),
+                    timeout=int(args.get("timeout", 30)),
+                )
+                return json.dumps(res, indent=2), False
+            is_err = True
+            return f"Unknown debug action: {act}", True
 
-        if name == "codecraft_bisect":
-            res = bisect_auto.bisect_regression(
-                Path(args["repo"]),
-                args["good_ref"],
-                args["check_cmd"],
-                bad_ref=args.get("bad_ref", "HEAD"),
-                timeout=int(args.get("timeout", 30)),
-            )
-            return json.dumps(res, indent=2), False
+        if name == "codecraft_txn":
+            act = args["action"]
+            metric_name = f"{name}:{act}"
+            repo = Path(args.get("repo", "."))
+            if act == "begin":
+                return json.dumps(shadow_txn.begin_txn(repo, label=args.get("label", "")), indent=2), False
+            if act == "diff":
+                return json.dumps(shadow_txn.diff_txn(repo, txn_id=args.get("id")), indent=2), False
+            if act == "rollback":
+                return json.dumps(shadow_txn.rollback_txn(repo, txn_id=args.get("id")), indent=2), False
+            if act == "drop":
+                return json.dumps(shadow_txn.drop_txn(repo, txn_id=args.get("id")), indent=2), False
+            is_err = True
+            return f"Unknown txn action: {act}", True
 
         if name == "codecraft_memory":
             act = args["action"]
@@ -249,7 +299,14 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             return f"Unknown memory action: {act}", True
 
         if name == "codecraft_stats":
-            return json.dumps(telemetry.summarize_stats(), indent=2), False
+            act = args.get("action", "receipt")
+            if act == "summary":
+                return json.dumps(telemetry.summarize_stats(), indent=2), False
+            if act == "bench":
+                res = receipt.run_repo_bench(Path(args.get("repo", ".")))
+                return res["card"], False
+            res = receipt.build_receipt(usd_per_1m_tokens=float(args.get("usd_per_1m_tokens", 3.0)))
+            return res["card"], False
 
         is_err = True
         return f"Unknown tool: {name}", True

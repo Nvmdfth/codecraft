@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified standalone CLI entrypoint for CodeCraft v0.2 tools."""
+"""Unified standalone CLI entrypoint for CodeCraft v1.0 tools."""
 
 from __future__ import annotations
 
@@ -10,20 +10,24 @@ TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 sys.path.insert(0, str(TOOLS_DIR))
 
 COMMANDS = {
-    "skeleton": ("skeleton", "Outline files/directories with exact line anchors"),
+    "skeleton": ("skeleton", "Outline files/directories (10 languages, exact line anchors)"),
     "symindex": ("symindex", "Index repo symbols, refs, and impact radius"),
     "ctxpack": ("ctxpack", "Assemble token-budgeted context packet"),
-    "check": ("post_edit_check", "Run fast syntax check (--check <file>)"),
-    "audit": ("quick_audit", "Run <15ms static bug-pattern micro-linter"),
+    "dna": ("repo_dna", "Mine git co-change couplings & layer boundaries"),
+    "txn": ("shadow_txn", "Dirty-tree-safe atomic snapshots (begin/diff/rollback/drop)"),
+    "check": ("post_edit_check", "Run fast syntax + error-only AST check (--check <file>)"),
+    "audit": ("quick_audit", "Run <15ms static bug & HTML/WebGL micro-linter"),
     "testselect": ("testselect", "Select minimal affected tests from git diff"),
     "anchors": ("anchor_check", "Dry-run batch multi-file edit anchors"),
-    "difffuzz": ("difffuzz", "Property & differential edge-case fuzzer"),
+    "difffuzz": ("difffuzz", "Property & differential fuzzer (Python & JS/TS, multi-arg)"),
     "triage": ("triage", "Compress noisy error logs/tracebacks"),
+    "trace": ("flight_recorder", "Zero-print Python execution flight recorder"),
     "bisect": ("bisect_auto", "Non-destructive worktree git bisect + triage"),
     "guard": ("context_guard", "Test PreToolUse context-bomb guard (--cmd ...)"),
     "memory": ("memory", "Episodic SQLite FTS5 memory store"),
     "probe": ("env_probe", "Detect machine tools and benchmark crossovers"),
-    "stats": ("telemetry", "Show cumulative CodeCraft efficiency telemetry"),
+    "stats": ("telemetry", "Show raw JSON efficiency telemetry"),
+    "receipt": ("receipt", "Print shareable ROI receipt or --bench <repo>"),
     "mcp": ("mcp_server", "Run stdio JSON-RPC 2.0 MCP server"),
 }
 
