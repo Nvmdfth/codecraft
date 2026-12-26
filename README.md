@@ -41,9 +41,10 @@ agy plugin install /home/pi/Projects/codecraft
   - `codecraft_debug`: `triage` (reads a log file) · `trace` (Python)
   - `codecraft_txn`: `begin` · `diff` · `rollback` · `drop`. Rollback also removes files anyone created after `begin`; it lists them and takes a backup first.
   - `codecraft_memory`: `remember` · `recall` · `forget`
-- **Hooks:** `SessionStart` shows saved lessons; `PostToolUse` checks syntax, a few error-level bug patterns, and notes a test file that lost assertions or gained skips; `Stop` sends the agent back once if it edited code and ran nothing.
+- **Hooks:** `SessionStart` shows saved lessons; `PostToolUse` checks syntax, a few error-level bug patterns, existing-target named-export mismatches, and weakened test files; `Stop` checks cross-file wiring and sends the agent back once if it edited code/UI without running checks.
 - **Evidence by execution** (CLI, so agy's command approval applies):
   - `prove -- <cmd>`: changed tests must fail without your source changes and pass with them. Judges the run as a whole, not each fix.
   - `repro record -- <cmd>` / `repro check`: the original failure must be gone.
   - `baseline record -- <cmd>` / `baseline check`: tells new test failures from old ones.
-- **CLI only:** `usage` (what agy did with the plugin, from its transcripts; `--since 2026-12-27`), `bisect`, `audit`, `receipt` (activity counts, or `--bench <repo>`), `stats`.
+  - `smoke [dir]`: ephemeral-port static web check (HTTP 200 assets, cross-file wiring, plus `dev-verify` when installed).
+- **CLI only:** `wiring` (cross-file import/export/HTML/DOM-ID check), `usage` (what agy did with the plugin, from its transcripts; `--since 2026-12-27`), `bisect`, `audit`, `receipt` (activity counts, or `--bench <repo>`), `stats`.

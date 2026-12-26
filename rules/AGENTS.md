@@ -14,5 +14,6 @@ Prove work by running it. `codecraft` below means the full path given at session
 - Fixing a bug: `codecraft repro record -- <failing cmd>` before editing, `codecraft repro check` after.
 - Wrote a test with a change: `codecraft prove -- <test cmd>`. A test that passes without your change proves nothing.
 - Suite may already be failing: `codecraft baseline record -- <test cmd>` before editing, `baseline check` after.
+- Static web / HTML app: `codecraft smoke <dir>` (ephemeral port + wiring + browser check).
 
 Pass absolute paths to MCP tools. If the post-edit check reports an error, fix it before going on.

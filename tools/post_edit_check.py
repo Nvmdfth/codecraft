@@ -19,6 +19,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 import quick_audit  # noqa: E402
 import telemetry  # noqa: E402
+import wiring_check  # noqa: E402
 from symindex import TEST_FILE_RE  # noqa: E402
 
 ASSERT_RE = re.compile(r"\bassert\w*\b|\bexpect\s*\(")
@@ -63,6 +64,11 @@ def _weakened_test_note(path: Path) -> str:
 def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
     """Return (ok, checker_name, error_message_or_note)."""
     ok, checker, message = _check_syntax(path, timeout)
+    if ok and path.is_file():
+        # Mid-edit: flag named-export mismatches against already-existing targets only
+        wiring_issues = wiring_check.check_file_wiring(path, check_missing_files=False)
+        if wiring_issues:
+            return False, "wiring", "\n".join(wiring_issues[:5])
     if ok and not message and path.is_file():
         message = _weakened_test_note(path)
     return ok, checker, message
