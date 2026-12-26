@@ -46,6 +46,40 @@ class CodeCraftTests(unittest.TestCase):
             self.assertIsNotNone(sk_ts)
             self.assertEqual([s.name for s in sk_ts.symbols], ["make"])
 
+    def test_polyglot_skeleton_post_edit_and_ts_difffuzz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p_java = root / "Svc.java"
+            p_java.write_text("public class Svc {\n    public int run(int x) { return x + 1; }\n}\n")
+            self.assertEqual([s.name for s in skeleton.extract_file(p_java).symbols], ["Svc", "run"])
+
+            p_kt = root / "App.kt"
+            p_kt.write_text("class App {\n    fun greet(): String { return \"hi\" }\n}\n")
+            self.assertEqual([s.name for s in skeleton.extract_file(p_kt).symbols], ["App", "greet"])
+
+            p_sw = root / "Store.swift"
+            p_sw.write_text("struct Store {\n    func fetch() -> Int { return 1 }\n}\n")
+            self.assertEqual([s.name for s in skeleton.extract_file(p_sw).symbols], ["Store", "fetch"])
+
+            p_cs = root / "Calc.cs"
+            p_cs.write_text("public class Calc {\n    public int Add(int a, int b) { return a + b; }\n}\n")
+            self.assertEqual([s.name for s in skeleton.extract_file(p_cs).symbols], ["Calc", "Add"])
+
+            # C++ & Rust post_edit_check
+            bad_rs = root / "bad.rs"
+            bad_rs.write_text("pub fn f(x: i32) -> i32 { x + }\n")
+            self.assertIn("overwriteResult", post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(bad_rs)}}}))
+            bad_cpp = root / "bad.cpp"
+            bad_cpp.write_text("int f(int x) { return x }\n")
+            self.assertIn("overwriteResult", post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(bad_cpp)}}}))
+
+            # TypeScript difffuzz
+            ts_f = root / "norm.ts"
+            ts_f.write_text('export function norm(s: string): string { return s.replaceAll("//", "/"); }\n')
+            fres = difffuzz.fuzz_target(f"{ts_f}:norm", kind="str", mode="idempotent")
+            self.assertFalse(fres["passed"])
+            self.assertEqual(fres["minimal_counterexample"], '"///"')
+
     def test_skeleton_redos_regression_and_routes_tests(self):
         import time
 

@@ -93,7 +93,22 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
         return (True, "unsupported", "") if ok_b else (False, chk_b, err_b)
 
     if ext == ".c" and shutil.which("gcc"):
-        return _run_cmd(["gcc", "-fsyntax-only", "-x", "c", str(path)], "gcc-syntax", timeout)
+        ok_c, chk_c, err_c = _run_cmd(["gcc", "-fsyntax-only", "-I", str(path.parent), "-x", "c", str(path)], "gcc-syntax", timeout)
+        if not ok_c and "No such file or directory" in err_c and "#include" in err_c:
+            return True, "gcc-missing-hdr", ""
+        return ok_c, chk_c, err_c
+
+    if ext in (".cpp", ".cc", ".cxx") and shutil.which("g++"):
+        ok_c, chk_c, err_c = _run_cmd(["g++", "-fsyntax-only", "-I", str(path.parent), "-x", "c++", str(path)], "g++-syntax", timeout)
+        if not ok_c and "No such file or directory" in err_c and "#include" in err_c:
+            return True, "g++-missing-hdr", ""
+        return ok_c, chk_c, err_c
+
+    if ext == ".rs" and shutil.which("rustfmt"):
+        return _run_cmd(["rustfmt", "--edition", "2021", "--emit", "stdout", str(path)], "rustfmt-syntax", timeout)
+
+    if ext == ".go" and shutil.which("gofmt"):
+        return _run_cmd(["gofmt", "-e", str(path)], "gofmt-syntax", timeout)
 
     return True, "unsupported", ""
 

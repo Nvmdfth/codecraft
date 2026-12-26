@@ -25,13 +25,13 @@ import telemetry  # noqa: E402
 import testselect  # noqa: E402
 import triage  # noqa: E402
 
-SERVER_INFO = {"name": "codecraft", "version": "0.3.0"}
+SERVER_INFO = {"name": "codecraft", "version": "0.4.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
     {
         "name": "codecraft_skeleton",
-        "description": "Outline a file or directory (Python/JS/TS/C/Rust/Go) into imports, signatures, routes, tests, and exact [Lstart-Lend] anchors (~90% token cut).",
+        "description": "Outline a file or directory (Python/JS/TS/C/C++/Rust/Go/Java/Kotlin/Swift/C#) into imports, signatures, routes, tests, and exact [Lstart-Lend] anchors (~90% token cut).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -197,15 +197,12 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
                 )
                 return json.dumps(res, indent=2), False
             if act == "difffuzz":
-                fn = difffuzz._load_callable(args["target"])
-                ref_fn = difffuzz._load_callable(args["ref"]) if args.get("ref") else None
-                dec_fn = difffuzz._load_callable(args["dec"]) if args.get("dec") else None
-                res = difffuzz.fuzz_callable(
-                    fn,
+                res = difffuzz.fuzz_target(
+                    args["target"],
                     kind=args.get("kind", "str"),
                     mode=args.get("mode", "no-crash"),
-                    ref_fn=ref_fn,
-                    dec_fn=dec_fn,
+                    ref=args.get("ref"),
+                    dec=args.get("dec"),
                     count=int(args.get("count", 120)),
                 )
                 return json.dumps(res, indent=2), False

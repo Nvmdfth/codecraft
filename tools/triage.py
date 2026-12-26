@@ -13,7 +13,9 @@ from pathlib import Path
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 PY_FRAME_RE = re.compile(r'File "([^"]+)", line (\d+)(?:, in ([^\n]+))?')
 JS_FRAME_RE = re.compile(r"at\s+(?:([^\s(]+)\s+)?\(?([^\s():]+\.(?:[cm]?js|tsx?)):(\d+):\d+\)?")
-COMP_ERR_RE = re.compile(r"([^\s:]+?\.(?:c|h|cc|cpp|rs|go|py|ts|tsx|js)):(\d+)(?::(\d+))?:\s*(error|warning|fatal error|E\d+):?\s*(.+)", re.IGNORECASE)
+JVM_FRAME_RE = re.compile(r"at\s+([\w.$]+)\(([^():]+\.(?:java|kt|kts)):(\d+)\)")
+CS_FRAME_RE = re.compile(r"at\s+([^\n]+?)\s+in\s+([^\s:]+?\.cs):line\s+(\d+)")
+COMP_ERR_RE = re.compile(r"([^\s:]+?\.(?:c|h|cc|cpp|rs|go|py|ts|tsx|js|java|kt|swift|cs)):(\d+)(?::(\d+))?:\s*(error|warning|fatal error|E\d+):?\s*(.+)", re.IGNORECASE)
 ERR_HEADLINE_RE = re.compile(
     r"^(?:[A-Z][A-Za-z0-9_]*(?:Error|Exception|Warning)|AssertionError|FAILED|error\[E\d+\]|fatal:|TypeError|ReferenceError|SyntaxError)\b.*",
     re.MULTILINE,
@@ -116,6 +118,17 @@ def triage_log(raw_log: str, repo: Path | None = None, radius: int = 4) -> dict:
         add_frame(m.group(1), int(m.group(2)), m.group(3) or "")
     for m in JS_FRAME_RE.finditer(clean):
         add_frame(m.group(2), int(m.group(3)), m.group(1) or "")
+    for m in CS_FRAME_RE.finditer(clean):
+        add_frame(m.group(2), int(m.group(3)), m.group(1) or "")
+    for m in JVM_FRAME_RE.finditer(clean):
+        # Java/Kotlin frames only have filename; resolve against repo by basename if needed
+        fname = m.group(2)
+        if _resolve_repo_file(fname, repo_root):
+            add_frame(fname, int(m.group(3)), m.group(1) or "")
+        else:
+            matches = list(repo_root.rglob(fname))
+            if matches:
+                add_frame(str(matches[0]), int(m.group(3)), m.group(1) or "")
     for m in COMP_ERR_RE.finditer(clean):
         sev = m.group(4).lower()
         if sev != "warning":

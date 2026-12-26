@@ -43,6 +43,11 @@ EXT_LANG = {
     ".hpp": "cpp",
     ".rs": "rust",
     ".go": "go",
+    ".java": "java",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".swift": "swift",
+    ".cs": "csharp",
 }
 
 
@@ -312,6 +317,53 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
         ]
         method_re = None
         method_skip = set()
+    elif lang == "java":
+        imp_re = re.compile(r"^\s*(?:package|import)\s+[^;]+;")
+        pats = [
+            ("class", re.compile(r"^\s*(?:(?:public|private|protected|abstract|final|static|sealed)\s+)*(?:class|record)\s+([A-Za-z_]\w*)")),
+            ("interface", re.compile(r"^\s*(?:(?:public|private|protected|sealed)\s+)*interface\s+([A-Za-z_]\w*)")),
+            ("enum", re.compile(r"^\s*(?:(?:public|private|protected)\s+)*enum\s+([A-Za-z_]\w*)")),
+        ]
+        method_re = re.compile(
+            r"^\s+(?:(?:public|private|protected|static|final|abstract|synchronized|native|default)\s+)*"
+            r"(?:<[^>\n]{1,60}>\s+)?[A-Za-z_][\w.<>\[\],\s?]{0,60}?\s+([A-Za-z_]\w*)\s*\([^;\n]*\)\s*(?:throws\s+[^\{\n]+)?\{"
+        )
+        method_skip = {"if", "for", "while", "switch", "catch", "synchronized", "return", "new"}
+    elif lang == "kotlin":
+        imp_re = re.compile(r"^\s*(?:package|import)\s+\S+")
+        pats = [
+            ("class", re.compile(r"^\s*(?:(?:public|private|protected|internal|open|abstract|final|sealed|data|value|enum|inner)\s+)*(?:class|object)\s+([A-Za-z_]\w*)")),
+            ("interface", re.compile(r"^\s*(?:(?:public|private|protected|internal|sealed|fun)\s+)*interface\s+([A-Za-z_]\w*)")),
+            ("function", re.compile(r"^\s*(?:(?:public|private|protected|internal|override|open|final|suspend|inline|operator|infix|tailrec)\s+)*fun\s+(?:<[^>\n]{1,60}>\s+)?(?:[A-Za-z_][\w.<>?]*\.)?([A-Za-z_]\w*)\s*\(")),
+            ("type", re.compile(r"^\s*(?:(?:public|private|internal)\s+)*typealias\s+([A-Za-z_]\w*)")),
+        ]
+        method_re = None
+        method_skip = {"if", "for", "while", "when", "catch"}
+    elif lang == "swift":
+        imp_re = re.compile(r"^\s*import\s+\S+")
+        pats = [
+            ("class", re.compile(r"^\s*(?:(?:public|private|fileprivate|internal|open|final)\s+)*(?:class|actor)\s+([A-Za-z_]\w*)")),
+            ("struct", re.compile(r"^\s*(?:(?:public|private|fileprivate|internal)\s+)*struct\s+([A-Za-z_]\w*)")),
+            ("enum", re.compile(r"^\s*(?:(?:public|private|fileprivate|internal|indirect)\s+)*enum\s+([A-Za-z_]\w*)")),
+            ("interface", re.compile(r"^\s*(?:(?:public|private|fileprivate|internal)\s+)*protocol\s+([A-Za-z_]\w*)")),
+            ("impl", re.compile(r"^\s*(?:(?:public|private|fileprivate|internal)\s+)*extension\s+([A-Za-z_][\w.]*)")),
+            ("function", re.compile(r"^\s*(?:(?:public|private|fileprivate|internal|open|static|class|override|mutating|nonmutating)\s+)*func\s+([A-Za-z_]\w*)")),
+        ]
+        method_re = None
+        method_skip = set()
+    elif lang == "csharp":
+        imp_re = re.compile(r"^\s*(?:using|namespace)\s+[^;{\n]+")
+        pats = [
+            ("class", re.compile(r"^\s*(?:(?:public|private|protected|internal|abstract|sealed|static|partial|readonly|ref)\s+)*(?:class|record)\s+([A-Za-z_]\w*)")),
+            ("struct", re.compile(r"^\s*(?:(?:public|private|protected|internal|readonly|ref|partial)\s+)*struct\s+([A-Za-z_]\w*)")),
+            ("interface", re.compile(r"^\s*(?:(?:public|private|protected|internal|partial)\s+)*interface\s+([A-Za-z_]\w*)")),
+            ("enum", re.compile(r"^\s*(?:(?:public|private|protected|internal)\s+)*enum\s+([A-Za-z_]\w*)")),
+        ]
+        method_re = re.compile(
+            r"^\s+(?:(?:public|private|protected|internal|static|virtual|override|abstract|async|sealed|extern|unsafe|new)\s+)+"
+            r"[A-Za-z_][\w.<>\[\],\s?]{0,60}?\s+([A-Za-z_]\w*)\s*(?:<[^>\n]{1,40}>)?\s*\([^;\n]*\)\s*(?:\{|=>)"
+        )
+        method_skip = {"if", "for", "foreach", "while", "switch", "catch", "using", "lock", "return", "new"}
     else:
         return skel
 

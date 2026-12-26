@@ -42,19 +42,19 @@ python3 tests/ab_eval.py --live
   /home/pi/Projects/codecraft/bin/codecraft --help
   ```
 
-## Components (v0.3 — 7 Consolidated MCP Tools, 3 Hooks, 2 Playbook Skills)
+## Components (v0.4 — 7 Consolidated MCP Tools, 3 Hooks, 2 Playbook Skills)
 - **MCP Server (`mcp_config.json` + `tools/mcp_server.py`)** — 7 crisp, zero-dilution stdio JSON-RPC tools:
-  - `codecraft_skeleton` — Multi-language outliner (`Python`/`JS`/`TS`/`C`/`Rust`/`Go`, ~90% token cut)
+  - `codecraft_skeleton` — Polyglot outliner (**Python, JS/JSX, TS/TSX, C/C++, Rust, Go, Java, Kotlin, Swift, C#**, ~90% token cut)
   - `codecraft_explore` — `search` (FTS5 BM25) · `impact` (transitive callers/tests) · `pack` (token-budgeted slices)
-  - `codecraft_verify` — `verify_anchors` · `audit` (`<15 ms` bug scan) · `select_tests` (diff-driven) · `difffuzz` (property/diff fuzzer)
-  - `codecraft_triage` — Noisy failure-log/traceback compressor (~97% token cut)
+  - `codecraft_verify` — `verify_anchors` · `audit` (`<15 ms` bug scan) · `select_tests` (diff-driven) · `difffuzz` (**Python & JS/TS** property/diff fuzzer)
+  - `codecraft_triage` — Noisy failure-log/traceback compressor (Python, JS/TS, C/C++, Rust, Go, Java/Kotlin, C#, ~97% token cut)
   - `codecraft_bisect` — Non-destructive temporary-worktree `git bisect` + triage
   - `codecraft_memory` — `remember` · `recall` · `forget` (SQLite FTS5 + recency)
   - `codecraft_stats` — Cumulative telemetry (calls, latency, hook catches, tokens saved)
 - **Automatic Lifecycle Hooks (`hooks.json`)** — Zero-turn invisible guardrails:
   - `SessionStart` (`tools/memory.py`) — Injects top repo-specific lessons on session open
   - `PreToolUse` (`tools/context_guard.py`) — Clamps bare `cat`/`git log`/`git diff`/`find` context bombs
-  - `PostToolUse` (`tools/post_edit_check.py`) — Sub-50ms syntax check (`.py`/`.json`/`.toml`/`.sh`/`.js`/`.jsx`/`.ts`/`.tsx`/`.c`) + `<2 ms` error-only AST bug guard (`PY001`/`PY002`/`PY005`/`PY006`/`JS002`/`JS003`)
+  - `PostToolUse` (`tools/post_edit_check.py`) — Fast syntax check (`.py`/`.json`/`.toml`/`.sh`/`.js`/`.jsx`/`.ts`/`.tsx`/`.c`/`.cpp`/`.rs`/`.go`) + `<2 ms` error-only AST bug guard (`PY001`/`PY002`/`PY005`/`PY006`/`JS002`/`JS003`)
 - **Rules & Playbook Skills**:
   - `rules/AGENTS.md` — Ultra-terse `<1 KB` routing cheat-sheet
   - `skills/safe-refactor/` & `skills/root-cause-hunt/` — Multi-step progressive orchestration playbooks

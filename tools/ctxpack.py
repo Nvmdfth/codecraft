@@ -17,7 +17,7 @@ if str(_HERE) not in sys.path:
 from skeleton import estimate_tokens, extract_file, format_compact  # noqa: E402
 from symindex import default_db_path, find_refs, impact_radius, index_repo, search_symbols  # noqa: E402
 
-FILE_LINE_RE = re.compile(r'([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|c|h|cpp|rs|go))(?::|\s*line\s*)(\d+)')
+FILE_LINE_RE = re.compile(r'([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|c|h|cc|cpp|rs|go|java|kt|kts|swift|cs))(?::|\s*line\s*)(\d+)')
 
 
 @dataclass

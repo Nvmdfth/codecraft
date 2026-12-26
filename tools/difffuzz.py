@@ -8,6 +8,8 @@ import importlib.util
 import json
 import math
 import random
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -259,21 +261,211 @@ def _load_callable(spec: str) -> Callable[[Any], Any]:
     return getattr(mod, func_name)
 
 
+JS_FUZZ_RUNNER = r"""
+import { pathToFileURL } from "node:url";
+
+const decodeVal = (v) => {
+  if (v === "__NAN__") return Number.NaN;
+  if (v === "__INF__") return Number.POSITIVE_INFINITY;
+  if (v === "__NINF__") return Number.NEGATIVE_INFINITY;
+  return v;
+};
+
+const deepEq = (a, b) => {
+  if (typeof a === "number" && typeof b === "number" && Number.isNaN(a) && Number.isNaN(b)) return true;
+  if (Object.is(a, b)) return true;
+  if (a === b) return true;
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    return ka.every((k) => deepEq(a[k], b[k]));
+  }
+  return false;
+};
+
+const chunks = [];
+for await (const c of process.stdin) chunks.push(c);
+const req = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+
+const loadFn = async (spec) => {
+  if (!spec) return null;
+  const idx = spec.lastIndexOf(":");
+  const file = spec.slice(0, idx), name = spec.slice(idx + 1);
+  const mod = await import(pathToFileURL(file).href);
+  const fn = mod[name] ?? mod.default?.[name];
+  if (typeof fn !== "function") throw new Error(`Export '${name}' is not a function in ${file}`);
+  return fn;
+};
+
+const t0 = performance.now();
+const fn = await loadFn(req.target);
+const refFn = await loadFn(req.ref);
+const decFn = await loadFn(req.dec);
+
+const checkOne = (raw) => {
+  const x = decodeVal(raw);
+  const clone = Array.isArray(x) ? [...x] : (x && typeof x === "object" ? structuredClone(x) : x);
+  let res;
+  try {
+    res = fn(clone);
+  } catch (e) {
+    return `crash: ${e?.name || "Error"}: ${e?.message || String(e)}`;
+  }
+  if (req.mode === "idempotent") {
+    let res2;
+    try { res2 = fn(res); } catch (e) { return `idempotent-crash: ${e?.message || e}`; }
+    if (!deepEq(res, res2)) return `not idempotent: f(x)=${JSON.stringify(res)} != f(f(x))=${JSON.stringify(res2)}`;
+  } else if (req.mode === "roundtrip" && decFn) {
+    let back;
+    try { back = decFn(res); } catch (e) { return `roundtrip-crash: ${e?.message || e}`; }
+    if (!deepEq(back, x)) return `roundtrip mismatch: dec(enc(x))=${JSON.stringify(back)} != x=${JSON.stringify(x)}`;
+  } else if (req.mode === "differential" && refFn) {
+    let refRes;
+    try { refRes = refFn(Array.isArray(x) ? [...x] : x); } catch (e) { return `ref-crash: ${e?.message || e}`; }
+    if (!deepEq(res, refRes)) return `differential mismatch: fn(x)=${JSON.stringify(res)} != ref(x)=${JSON.stringify(refRes)}`;
+  }
+  return null;
+};
+
+const shrinkJs = (inp) => {
+  let cur = inp;
+  if (typeof cur === "string") {
+    for (let step = 0; step < 30 && cur.length > 1; step++) {
+      let better = false;
+      for (const cand of [cur.slice(0, cur.length >> 1), cur.slice(cur.length >> 1)]) {
+        if (cand !== cur && checkOne(cand) !== null) { cur = cand; better = true; break; }
+      }
+      if (!better) {
+        for (let i = 0; i < cur.length; i++) {
+          const cand = cur.slice(0, i) + cur.slice(i + 1);
+          if (checkOne(cand) !== null) { cur = cand; better = true; break; }
+        }
+      }
+      if (!better) break;
+    }
+  } else if (Array.isArray(cur)) {
+    for (let step = 0; step < 30 && cur.length > 0; step++) {
+      let better = false;
+      for (const cand of [cur.slice(0, cur.length >> 1), cur.slice(cur.length >> 1)]) {
+        if (cand.length < cur.length && checkOne(cand) !== null) { cur = cand; better = true; break; }
+      }
+      if (!better) {
+        for (let i = 0; i < cur.length; i++) {
+          const cand = cur.slice(0, i).concat(cur.slice(i + 1));
+          if (checkOne(cand) !== null) { cur = cand; better = true; break; }
+        }
+      }
+      if (!better) break;
+    }
+  }
+  return cur;
+};
+
+let result = { passed: true, mode: req.mode, kind: req.kind, tests_run: req.inputs.length, elapsed_ms: 0 };
+for (let i = 0; i < req.inputs.length; i++) {
+  const err = checkOne(req.inputs[i]);
+  if (err !== null) {
+    const min = shrinkJs(req.inputs[i]);
+    const minErr = checkOne(min) || err;
+    result = {
+      passed: false,
+      mode: req.mode,
+      kind: req.kind,
+      tests_run: i + 1,
+      elapsed_ms: 0,
+      first_failing_input: JSON.stringify(req.inputs[i]).slice(0, 160),
+      minimal_counterexample: JSON.stringify(min).slice(0, 160),
+      error: minErr.slice(0, 240),
+    };
+    break;
+  }
+}
+result.elapsed_ms = Number((performance.now() - t0).toFixed(2));
+process.stdout.write(JSON.stringify(result) + "\n");
+"""
+
+
+def _encode_js_val(v: Any) -> Any:
+    if isinstance(v, float):
+        if math.isnan(v):
+            return "__NAN__"
+        if math.isinf(v):
+            return "__INF__" if v > 0 else "__NINF__"
+    return v
+
+
+def _resolve_spec(spec: str | None) -> str | None:
+    if not spec:
+        return None
+    file_part, func_name = spec.rsplit(":", 1)
+    return f"{Path(file_part).resolve()}:{func_name}"
+
+
+def fuzz_js_target(
+    target: str,
+    kind: str,
+    mode: str = "no-crash",
+    ref: str | None = None,
+    dec: str | None = None,
+    count: int = 120,
+    seed: int = 42,
+) -> dict:
+    file_part = target.rsplit(":", 1)[0]
+    ext = Path(file_part).suffix.lower()
+    if shutil.which("bun"):
+        cmd = ["bun", "-e", JS_FUZZ_RUNNER]
+    elif ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
+        cmd = ["node", "--input-type=module", "-e", JS_FUZZ_RUNNER]
+    else:
+        raise RuntimeError(f"No JS/TS runtime (bun/node) available to fuzz {target}")
+
+    inputs = [_encode_js_val(x) for x in generate_inputs(kind, count=count, seed=seed)]
+    payload = {
+        "target": _resolve_spec(target),
+        "ref": _resolve_spec(ref),
+        "dec": _resolve_spec(dec),
+        "kind": kind,
+        "mode": mode,
+        "inputs": inputs,
+    }
+    proc = subprocess.run(cmd, input=json.dumps(payload), capture_output=True, text=True, timeout=15)
+    if proc.returncode != 0:
+        raise RuntimeError(f"JS/TS fuzzer error: {(proc.stderr or proc.stdout).strip()[:300]}")
+    return json.loads(proc.stdout.strip())
+
+
+def fuzz_target(
+    target: str,
+    kind: str = "str",
+    mode: str = "no-crash",
+    ref: str | None = None,
+    dec: str | None = None,
+    count: int = 120,
+    seed: int = 42,
+) -> dict:
+    """Unified entrypoint supporting Python (.py:fn) and JS/TS (.js/.mjs/.ts/.tsx:fn) callables."""
+    file_part = target.rsplit(":", 1)[0]
+    if Path(file_part).suffix.lower() in (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
+        return fuzz_js_target(target, kind=kind, mode=mode, ref=ref, dec=dec, count=count, seed=seed)
+    fn = _load_callable(target)
+    ref_fn = _load_callable(ref) if ref else None
+    dec_fn = _load_callable(dec) if dec else None
+    return fuzz_callable(fn, kind, mode, ref_fn=ref_fn, dec_fn=dec_fn, count=count, seed=seed)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="CodeCraft property & differential fuzzer")
-    parser.add_argument("target", help="path/to/mod.py:func")
+    parser = argparse.ArgumentParser(description="CodeCraft property & differential fuzzer (Python & JS/TS)")
+    parser.add_argument("target", help="path/to/mod.py:func or path/to/mod.ts:func")
     parser.add_argument("--kind", choices=["str", "int", "float", "list_int", "json"], default="str")
     parser.add_argument("--mode", choices=["no-crash", "idempotent", "roundtrip", "differential"], default="no-crash")
-    parser.add_argument("--ref", default=None, help="Reference callable path/to/mod.py:ref_func")
+    parser.add_argument("--ref", default=None, help="Reference callable path/to/mod:ref_func")
     parser.add_argument("--dec", default=None, help="Decoder callable for roundtrip mode")
     parser.add_argument("--count", type=int, default=120)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
 
-    fn = _load_callable(args.target)
-    ref_fn = _load_callable(args.ref) if args.ref else None
-    dec_fn = _load_callable(args.dec) if args.dec else None
-    res = fuzz_callable(fn, args.kind, args.mode, ref_fn=ref_fn, dec_fn=dec_fn, count=args.count, seed=args.seed)
+    res = fuzz_target(args.target, args.kind, args.mode, ref=args.ref, dec=args.dec, count=args.count, seed=args.seed)
     print(json.dumps(res, indent=2))
     return 0 if res["passed"] else 1
 

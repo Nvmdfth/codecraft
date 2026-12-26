@@ -1,4 +1,4 @@
-# CodeCraft v0.3 — Quick Routing Rules
+# CodeCraft v0.4 — Quick Routing Rules
 
 Use CodeCraft's warm MCP tools (~7 ms) over raw file dumps or noisy greps:
 
