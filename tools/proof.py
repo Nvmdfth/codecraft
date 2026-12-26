@@ -24,6 +24,7 @@ from symindex import TEST_FILE_RE  # noqa: E402
 TEST_SUPPORT_RE = re.compile(r"(^|/)(tests?|__tests__|spec|fixtures)/|(^|/)conftest\.py$")
 # A test that fails only because something does not exist yet says little about behaviour
 WEAK_RED_RE = re.compile(r"ImportError|ModuleNotFoundError|Cannot find module|SyntaxError|has no attribute|is not a function|no tests ran|Ran 0 tests", re.I)
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_]\w*=")
 FAIL_PATTERNS = (
     re.compile(r"^(?:FAIL|ERROR): (.+)$", re.M),  # unittest
     re.compile(r"^(?:FAILED|ERROR) (\S+::\S+)", re.M),  # pytest
@@ -34,10 +35,13 @@ FAIL_PATTERNS = (
 )
 
 
-def _run(cmd: list[str], cwd: Path, timeout: int) -> tuple[int, str]:
+def _run(cmd: list[str], cwd: Path, timeout: int, extra_env: dict | None = None) -> tuple[int, str]:
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **(extra_env or {})}
+    while len(cmd) > 1 and ENV_ASSIGN_RE.match(cmd[0]):
+        name, value = cmd[0].split("=", 1)
+        env[name], cmd = value, cmd[1:]
     if len(cmd) == 1 and " " in cmd[0]:
         cmd = ["sh", "-c", cmd[0]]
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
     try:
         out, _ = proc.communicate(timeout=timeout)
@@ -93,12 +97,15 @@ def prove(repo: Path, cmd: list[str], ref: str = "HEAD", timeout: int = 300) -> 
             if (repo / dep).is_dir() and not (wt / dep).exists():
                 (wt / dep).symlink_to(repo / dep)
         _copy(repo, wt, tests)
-        red_rc, red_out = _run(cmd, wt, timeout)
+        # An editable install points at the original repo; PYTHONPATH outranks it, so import the copy
+        own = [str(wt), str(wt / "src"), os.environ.get("PYTHONPATH", "")]
+        env = {"PYTHONPATH": os.pathsep.join(p for p in own if p)}
+        red_rc, red_out = _run(cmd, wt, timeout, env)
         result = {"tests": tests, "source": source, "without_change": _tail(red_out)}
         if red_rc == 0:
             return {"status": "passes-without-change", "detail": "The test cannot tell whether your change exists.", **result}
         _copy(repo, wt, source)
-        green_rc, green_out = _run(cmd, wt, timeout)
+        green_rc, green_out = _run(cmd, wt, timeout, env)
         result["with_change"] = _tail(green_out)
         if green_rc != 0:
             return {"status": "fails-with-change", "detail": "Fails in a clean copy even with your change.", **result}

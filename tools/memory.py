@@ -170,13 +170,19 @@ def forget(mem_id: int, db_path: Path | None = None) -> dict:
 
 def handle_session_start(payload: dict, db_path: Path | None = None) -> dict:
     """Antigravity SessionStart hook: injects concise repo-specific memories if present."""
+    cli = Path(__file__).resolve().parent.parent / "bin" / "codecraft"
+    intro = f"The CodeCraft CLI is `{cli}` (not on PATH; use this full path for prove, repro and baseline)."
+
+    def inject(text: str) -> dict:
+        return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+
     ws = payload.get("workspacePaths") or []
     repo = str(Path(ws[0]).resolve()) if ws else (str(Path(payload["cwd"]).resolve()) if payload.get("cwd") else None)
     if not repo:
-        return {}
+        return inject(intro)
     db_path = db_path or default_db_path()
     if not db_path.exists():
-        return {}
+        return inject(intro)
     conn = open_db(db_path)
     rows = conn.execute(
         """
@@ -190,13 +196,13 @@ def handle_session_start(payload: dict, db_path: Path | None = None) -> dict:
     ).fetchall()
     conn.close()
     if not rows:
-        return {}
+        return inject(intro)
     bullets = "\n".join(
         f"- [{r['kind']}{'/' + 'global' if r['repo'] == 'global' else ''}] {r['title']}: {r['body'][:140]}"
         for r in rows
     )
     msg = f"CodeCraft episodic memory for {Path(repo).name}:\n{bullets}"
-    return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+    return inject(f"{intro}\n{msg}")
 
 
 def main(argv: list[str] | None = None) -> int:

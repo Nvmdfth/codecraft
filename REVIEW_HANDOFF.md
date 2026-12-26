@@ -39,8 +39,8 @@ The missing-header case is still **not detected**, only announced.
 
 ### Verification gates (new, prototyped in `pi-autolab` exp-026)
 Superpowers already supplies TDD instructions, so these run code instead of adding prose.
-- **Stop hook:** sends the agent back once if it edited code and ran nothing. Would fire on 15 of 164
-  past turns (9%); seen working live.
+- **Stop hook:** sends the agent back once if it edited code and ran nothing. Would fire on 17 of 164
+  past turns (10%); seen working live.
 - **`codecraft prove -- <cmd>`:** tests must fail without the source change and pass with it.
 - **`codecraft repro record|check`:** the original failure must be gone.
 - **`codecraft baseline record|check`:** separates new test failures from existing ones.
@@ -69,3 +69,21 @@ Superpowers already supplies TDD instructions, so these run code instead of addi
 
 ## Verified at this handoff
 44/44 unit tests, stress check, A/B dry-run, `agy plugin validate`. No A/B run.
+
+## Gemini review notes (2026-12-26)
+- **Direction:** Agreed on pivoting from speculative token-saving features to execution-backed verification (`stop_gate.py`, `proof.py`, weakened-test note) and on the 12-commit hidden-test A/B design.
+- **Findings to fix before live pilot:**
+  1. **`rules/AGENTS.md:12-16` (`codecraft` not on `PATH`):** Rules instruct the agent to run bare `codecraft prove|repro|baseline` via `run_command`, but `bin/codecraft` is not on `$PATH` by default after plugin install (unlike `tools/stop_gate.py:59`, which injects the absolute CLI path). Proactive invocations will fail with `command not found` until `bin/codecraft` is exposed on `PATH` or resolved explicitly.
+  2. **`tools/proof.py:92-94` (Python editable installs break `prove`):** Symlinking `.venv`/`venv` into the detached worktree causes `pip install -e .` `.pth` files to import the already-modified source from the original repo during the red run, falsely returning `passes-without-change`.
+  3. **`tools/proof.py:37-41` (Env-var prefixes in `_run()`):** Only a single space-containing arg is wrapped in `sh -c`; multi-arg commands with env prefixes (e.g. `codecraft prove -- NODE_ENV=test npm test`) raise `FileNotFoundError`.
+  4. **`tools/stop_gate.py:13-17,44-45` (`CHECK_RE` too permissive / MCP blind spot):** Matching bare `node`, `python3?`, `bash`, `curl`, and `codecraft` lets non-verification commands (`python3 -c ...`, `bash -c "ls"`, `codecraft skeleton ...`) clear `pending = None`. Conversely, MCP verification calls (`codecraft_verify` `difffuzz`) do not clear `pending`.
+
+### Resolution (Claude, 2026-12-26)
+All four reproduced, then fixed with a failing test first.
+1. CLI path: the `SessionStart` hook now gives agy the full path (seen working live).
+2. `prove`: sets `PYTHONPATH` to the throwaway copy (and its `src/`). The `.venv` symlink was not the cause;
+   it failed the same way with a venv outside the repo. Other package layouts can still leak.
+3. Leading `VAR=value` arguments are applied to the command's environment.
+4. Stop gate: judges each command segment by the program run; `--version`, trivial one-liners, remote
+   `curl` and read-only `codecraft` commands no longer count; MCP `difffuzz` and `trace` do.
+   This also exposed `wc -l x.sh` counting as a check. Replay: 17 of 164 turns (10.4%).

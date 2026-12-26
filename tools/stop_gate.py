@@ -5,16 +5,79 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
 CODE_RE = re.compile(r"\.(py|js|jsx|ts|tsx|mjs|cjs|go|rs|c|cc|cpp|h|java|kt|swift|cs|sh)$")
 EDIT_TOOLS = {"write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
-CHECK_RE = re.compile(
-    r"\b(pytest|unittest|vitest|jest|tsc|lint|eslint|ruff|mypy|make|gradlew|cargo|go (test|build|vet)|"
-    r"(npm|bun|pnpm|yarn)( run)? (test|build|check|lint)|bun test|node|python3?|bash|curl|dev-verify|playwright|codecraft|"
-    r"docker( compose|-compose)? (build|up|run|exec)|systemctl( --user)? (re)?start)\b|(^|[;&|] *)\./[\w./-]+"
+# Judged by the program being run: a filename such as deploy.sh in an argument proves nothing
+RUNNER_RE = re.compile(r"pytest|unittest|vitest|jest|tsc|eslint|ruff|mypy|make|gradlew|cargo|node|bun|python[\d.]*|bash|sh|dev-verify|playwright")
+SUBCOMMAND_RE = re.compile(
+    r"go (test|build|vet|run)\b|(npm|pnpm|yarn)( run)? (test|build|check|lint)\b|"
+    r"docker(-compose| compose)? (build|up|run|exec)\b|systemctl( --user)? (re)?start\b"
 )
+WRAPPERS = {"timeout", "time", "nice", "sudo", "env", "nohup", "stdbuf", "npx", "bunx", "uv", "poetry", "run"}
+# Fallback for commands shlex cannot split (heredocs, unbalanced quotes)
+CHECK_RE = re.compile(r"\b(pytest|unittest|vitest|jest|tsc|make|cargo|node|bun|python3?|dev-verify|playwright)\b")
+# Programs that only look at or move files, whatever words appear in their arguments
+INERT = {"git", "echo", "printf", "cat", "ls", "grep", "rg", "find", "chmod", "touch", "cd", "mkdir", "cp", "mv", "rm", "sed", "head", "tail", "sleep", "which"}
+CODECRAFT_RUNS = {"prove", "repro", "baseline", "check", "audit", "difffuzz", "trace"}
+LOCAL_URL_RE = re.compile(r"localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.|\[::1\]")
+MCP_RUNS = {("codecraft_verify", "difffuzz"), ("codecraft_debug", "trace")}
+
+
+def _segments(command: str) -> list[list[str]]:
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    segments: list[list[str]] = [[]]
+    for token in lex:
+        if token and set(token) <= set(";&|()"):
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    return segments
+
+
+def _segment_checks(tokens: list[str]) -> bool:
+    # Skip env assignments, wrappers and their options or durations
+    while tokens and (re.match(r"^[A-Za-z_]\w*=|^-|^\d+[smh]?$", tokens[0]) or tokens[0] in WRAPPERS):
+        tokens = tokens[1:]
+    if not tokens:
+        return False
+    prog, args = Path(tokens[0]).name, tokens[1:]
+    if prog in INERT or any(a in ("--version", "-V", "--help") for a in args) or (prog in ("node", "bun") and args == ["-v"]):
+        return False
+    if prog == "codecraft":
+        return bool(args) and args[0] in CODECRAFT_RUNS
+    if prog == "curl":
+        return any(LOCAL_URL_RE.search(a) for a in args)
+    if prog in ("sh", "bash") and args[:1] == ["-c"]:
+        return runs_a_check(" ".join(args[1:2]))
+    eval_flags = ("-c",) if prog.startswith("python") else ("-e", "-p") if prog in ("node", "bun") else ()
+    if args[:1] and args[0] in eval_flags:
+        # A one-liner counts only if it loads or asserts something
+        return bool(re.search(r"\b(assert|import)\b|require\(", " ".join(args[1:2])))
+    if args[:1] == ["-m"] and len(args) > 1 and RUNNER_RE.fullmatch(args[1]):
+        return True
+    return tokens[0].startswith("./") or bool(RUNNER_RE.fullmatch(prog) or SUBCOMMAND_RE.match(" ".join([prog, *args])))
+
+
+def runs_a_check(command: str) -> bool:
+    try:
+        return any(_segment_checks(seg) for seg in _segments(command))
+    except ValueError:  # unbalanced quotes, heredocs
+        return bool(CHECK_RE.search(command))
+
+
+def _mcp_runs_code(args: dict) -> bool:
+    inner = args.get("Arguments") or {}
+    if isinstance(inner, str):
+        try:
+            inner = json.loads(inner)
+        except ValueError:
+            return False
+    return (str(args.get("ToolName", "")).strip('"'), inner.get("action")) in MCP_RUNS
 
 
 def _is_project_code(path: str, workspaces: list[str]) -> bool:
@@ -41,7 +104,9 @@ def unchecked_file(transcript: Path, workspaces: list[str] | None = None) -> str
                     path = str(args.get("TargetFile") or args.get("path") or args.get("Path") or "").strip('"')
                     if _is_project_code(path, workspaces or []):
                         pending = path
-                elif call.get("name") == "run_command" and CHECK_RE.search(str(args.get("CommandLine") or "")):
+                elif call.get("name") == "run_command" and runs_a_check(str(args.get("CommandLine") or "")):
+                    pending = None
+                elif call.get("name") == "call_mcp_tool" and _mcp_runs_code(args):
                     pending = None
     return pending
 

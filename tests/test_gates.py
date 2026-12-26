@@ -3,6 +3,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent / "tools"
 sys.path.insert(0, str(HERE))
+import memory  # noqa: E402
 import post_edit_check  # noqa: E402
 import proof  # noqa: E402
 import stop_gate  # noqa: E402
@@ -67,6 +68,28 @@ class ProveTests(Base):
         self.assertEqual(proof.prove(self.repo, PY).get("status"), "fails-with-change")
 
 
+class ProveEnvironmentTests(Base):
+    def test_editable_install_does_not_leak_into_the_red_run(self):
+        (self.repo / "src").mkdir()
+        self.git("mv", "calc.py", "src/calc.py")
+        self.git("commit", "-qm", "src layout")
+        venv = self.tmp / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        py = str(venv / "bin/python")
+        site = subprocess.check_output([py, "-c", "import site; print(site.getsitepackages()[0])"], text=True).strip()
+        (Path(site) / "editable.pth").write_text(f"{self.repo}/src\n")
+        self.put("src/calc.py", FIXED)
+        self.put("test_calc.py", test_body("self.assertEqual(calc.add(2, 3), 5)"))
+        res = proof.prove(self.repo, [py, "-m", "unittest", "test_calc"])
+        self.assertEqual(res.get("status"), "proven", res)
+
+    def test_leading_env_assignments_are_accepted(self):
+        probe = [sys.executable, "-c", "import os, sys; sys.exit(os.environ['CC_X'] != '1')"]
+        res = proof.repro_record(self.repo, ["CC_X=2", *probe])
+        self.assertTrue(res.get("recorded"), res)
+        self.assertFalse(proof.repro_record(self.repo, ["CC_X=1", *probe])["recorded"])
+
+
 class ReproAndBaselineTests(Base):
     CHECK = [sys.executable, "-c", "import calc; assert calc.add(2, 3) == 5"]
 
@@ -107,6 +130,33 @@ class StopGateTests(unittest.TestCase):
         calls = [("edit_file", {"Path": "/tmp/ws/app.py"})]
         self.assertEqual(self.run_gate(calls, workspacePaths=["/tmp/ws"]).get("decision"), "continue")
 
+    def test_commands_that_verify_nothing_do_not_count(self):
+        for cmd in ('python3 -c "print(1)"', 'bash -c "ls"', "node --version", "python3 -V",
+                    "curl -s https://example.com", "/p/bin/codecraft skeleton app.py", "git add -A && git status",
+                    "wc -l deploy.sh", "stat start.sh", "du -h app.node"):
+            self.assertEqual(self.run_gate([self.EDIT, ("run_command", {"CommandLine": cmd})]).get("decision"), "continue", cmd)
+
+    def test_real_checks_still_count(self):
+        for cmd in ('python3 -c "import app; assert app.f() == 1"', "python3 app.py", "node server.js",
+                    "cd web && npm test", "curl -s localhost:3000/health", "/p/bin/codecraft prove -- pytest -q",
+                    "bash -n deploy.sh", "NODE_ENV=test bun test",
+                    "node -c src/a.js", "timeout 30 python3 x.py", "npx tsc --noEmit", ".venv/bin/pytest -q",
+                    "uv run pytest", "sh build.sh", "./gradlew test", "go vet ./..."):
+            self.assertEqual(self.run_gate([self.EDIT, ("run_command", {"CommandLine": cmd})]), {}, cmd)
+
+    def test_mcp_calls_that_run_code_count(self):
+        def mcp(tool, **args):
+            return ("call_mcp_tool", {"ServerName": "codecraft_codecraft", "ToolName": tool, "Arguments": args})
+
+        for call in (mcp("codecraft_verify", action="difffuzz"), mcp("codecraft_debug", action="trace")):
+            self.assertEqual(self.run_gate([self.EDIT, call]), {}, call)
+        for call in (mcp("codecraft_skeleton"), mcp("codecraft_verify", action="impact")):
+            self.assertEqual(self.run_gate([self.EDIT, call]).get("decision"), "continue", call)
+
+    def test_unparseable_command_still_counts_its_check(self):
+        cmd = 'dev-verify page.html || echo "exit $?'  # unbalanced quote
+        self.assertEqual(self.run_gate([self.EDIT, ("run_command", {"CommandLine": cmd})]), {})
+
     def test_checked_or_non_code_turns_stop(self):
         for calls in (
             [self.EDIT, ("run_command", {"CommandLine": "python3 -m pytest -q"})],
@@ -140,6 +190,11 @@ class WiringTests(unittest.TestCase):
         cmd = hooks["codecraft-stop-gate"]["Stop"][0]["command"]
         out = subprocess.run(cmd, shell=True, cwd=self.ROOT, input="{}", capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), {})
+
+    def test_session_start_gives_the_cli_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hook = memory.handle_session_start({"workspacePaths": [tmp]}, db_path=Path(tmp) / "none.db")
+            self.assertIn(str(self.ROOT / "bin/codecraft"), json.dumps(hook))
 
     def test_cli_exposes_the_gates(self):
         for name in ("prove", "repro", "baseline"):
