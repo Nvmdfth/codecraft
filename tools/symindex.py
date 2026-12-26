@@ -183,7 +183,9 @@ def index_repo(repo: Path, db_path: Path | None = None) -> dict:
     if changed_files or removed:
         known_syms = {
             r["name"]
-            for r in conn.execute("SELECT DISTINCT name FROM symbols WHERE length(name) >= 3")
+            for r in conn.execute(
+                "SELECT DISTINCT name FROM symbols WHERE length(name) >= 3 AND kind NOT IN ('test', 'route')"
+            )
             if r["name"].lower() not in STOP_REF_SYMBOLS
         }
         # Only re-scan changed files on incremental updates; scan all on initial cold index

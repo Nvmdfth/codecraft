@@ -105,6 +105,18 @@ class CodeCraftTests(unittest.TestCase):
             self.assertIn("get:/health", names)
             self.assertIn("suite", names)
 
+            # Default object param `{}` must not truncate function end_line
+            p_def = Path(tmp) / "defopt.js"
+            p_def.write_text("export function step(a, opts = {}) {\n  const x = a + 1;\n  return x;\n}\n")
+            sk_def = skeleton.extract_file(p_def)
+            self.assertEqual(sk_def.symbols[0].end_line, 4)
+
+            # vendor/ and .min.js must be skipped by collect_paths
+            (Path(tmp) / "vendor").mkdir()
+            (Path(tmp) / "vendor/lib.min.js").write_text("function x(){}\n")
+            collected = [p.name for p in skeleton.collect_paths(Path(tmp))]
+            self.assertNotIn("lib.min.js", collected)
+
     def test_symindex_and_ctxpack(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "r"

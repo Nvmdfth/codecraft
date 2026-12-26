@@ -25,6 +25,8 @@ SKIP_DIRS = {
     ".next",
     ".cache",
     ".codecraft",
+    "vendor",
+    "third_party",
 }
 
 EXT_LANG = {
@@ -217,7 +219,11 @@ def _strip_comments_preserve_lines(source: str) -> list[str]:
 
 
 def _build_brace_end_map(clean_lines: list[str]) -> dict[int, int]:
-    """Single O(N) pass mapping each line index containing an opening '{' to its matching closing 1-based line."""
+    """Single O(N) pass mapping each line index containing an opening '{' to its matching closing 1-based line.
+
+    When a line has inline braces (e.g. `function f(opt = {}) {`), prefer the closing line of the
+    brace that spans further down rather than the same-line `{}` default parameter.
+    """
     stack: list[int] = []
     end_map: dict[int, int] = {}
     for idx, line in enumerate(clean_lines):
@@ -229,8 +235,9 @@ def _build_brace_end_map(clean_lines: list[str]) -> dict[int, int]:
             elif ch == "}":
                 if stack:
                     open_idx = stack.pop()
-                    if open_idx not in end_map:
-                        end_map[open_idx] = idx + 1
+                    close_line = idx + 1
+                    if close_line > end_map.get(open_idx, 0):
+                        end_map[open_idx] = close_line
     return end_map
 
 
@@ -390,7 +397,7 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
                 name = m.group(1).strip() if m.lastindex else kind
                 if kind in ("route", "test"):
                     # Pull concise label from raw line (first quoted string)
-                    qm = re.search(r"""['"`]([^'"`]{1,48})['"`]""", raw)
+                    qm = re.search(r"""['"`]([^'"`\n]{1,80})['"`]""", raw)
                     label = qm.group(1) if qm else name
                     name = f"{name}:{label}" if kind == "route" else label
                 if name in method_skip:
@@ -495,7 +502,7 @@ def collect_paths(target: Path) -> list[Path]:
                     if any(part in SKIP_DIRS or part.startswith(".") for part in parts[:-1]):
                         continue
                     p = target / rel
-                    if p.suffix.lower() in EXT_LANG and p.is_file():
+                    if p.suffix.lower() in EXT_LANG and not p.name.endswith((".min.js", ".bundle.js")) and p.is_file():
                         out.append(p)
                 return out
         except Exception:
@@ -505,7 +512,7 @@ def collect_paths(target: Path) -> list[Path]:
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
         for fn in sorted(filenames):
             p = Path(root) / fn
-            if p.suffix.lower() in EXT_LANG:
+            if p.suffix.lower() in EXT_LANG and not p.name.endswith((".min.js", ".bundle.js")):
                 files.append(p)
     return files
 
