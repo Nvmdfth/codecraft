@@ -35,6 +35,24 @@ import triage  # noqa: E402
 
 
 class CodeCraftTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp_pdata = tempfile.TemporaryDirectory()
+        self._orig_pdata = os.environ.get("PLUGIN_DATA")
+        self._orig_tel = os.environ.get("CODECRAFT_TELEMETRY_PATH")
+        os.environ["PLUGIN_DATA"] = self._tmp_pdata.name
+        os.environ["CODECRAFT_TELEMETRY_PATH"] = str(Path(self._tmp_pdata.name) / "usage.jsonl")
+
+    def tearDown(self):
+        if self._orig_pdata is None:
+            os.environ.pop("PLUGIN_DATA", None)
+        else:
+            os.environ["PLUGIN_DATA"] = self._orig_pdata
+        if self._orig_tel is None:
+            os.environ.pop("CODECRAFT_TELEMETRY_PATH", None)
+        else:
+            os.environ["CODECRAFT_TELEMETRY_PATH"] = self._orig_tel
+        self._tmp_pdata.cleanup()
+
     def test_skeleton_python_and_ts(self):
         with tempfile.TemporaryDirectory() as tmp:
             p_py = Path(tmp) / "a.py"
@@ -243,10 +261,24 @@ class CodeCraftTests(unittest.TestCase):
         self.assertEqual(out["decision"], "allow")
         self.assertEqual(out["overwrite"]["CommandLine"], "git log -n 25")
 
-        safe = context_guard.handle_hook_payload(
-            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git log -n 5 | cat"}}}
+        # git log -- a.py must place -n 25 BEFORE `--`
+        dd = context_guard.handle_hook_payload(
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git log -- a.py"}}}
         )
-        self.assertNotIn("overwrite", safe)
+        self.assertEqual(dd["overwrite"]["CommandLine"], "git log -n 25 -- a.py")
+
+        # Background `&` and `git diff --exit-code` must NOT be touched
+        for untouched in ("git log -n 5 | cat", "git log & echo hi", "git diff --exit-code"):
+            res = context_guard.handle_hook_payload(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": untouched}}}
+            )
+            self.assertNotIn("overwrite", res, f"Should not touch: {untouched}")
+
+        # Clamped git diff includes truncation notice
+        diff_clamped = context_guard.handle_hook_payload(
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git diff"}}}
+        )
+        self.assertIn("truncated after 200 lines", diff_clamped["overwrite"]["CommandLine"])
 
         with tempfile.TemporaryDirectory() as tmp:
             lp = Path(tmp) / "u.jsonl"
@@ -329,6 +361,119 @@ class CodeCraftTests(unittest.TestCase):
             rec = receipt.build_receipt(lp)
             self.assertIn("CODECRAFT ROI RECEIPT", rec["card"])
             self.assertEqual(rec["tokens_saved_est"], 5000)
+
+    def test_claude_review_regressions(self):
+        """Regression suite covering every verified issue from CLAUDE_REVIEW.md."""
+        import re
+
+        # 1. hooks.json matches write_to_file, replace_file_content, multi_replace_file_content
+        hooks = json.loads((ROOT / "hooks.json").read_text())
+        matcher = hooks["codecraft-post-edit-verify"]["PostToolUse"][0]["matcher"]
+        for tool_name in ("edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"):
+            self.assertRegex(tool_name, f"^(?:{matcher})$")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 2. shadow_txn: .env ignored at begin must NOT be deleted when .gitignore is emptied!
+            repo = root / "r_ign"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, stdout=subprocess.DEVNULL, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+            (repo / ".gitignore").write_text(".env\n")
+            (repo / "app.py").write_text("x = 1\n")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, stdout=subprocess.DEVNULL, check=True)
+
+            (repo / ".env").write_text("SECRET=keep_me\n")
+            t0 = shadow_txn.begin_txn(repo, label="ign-test")
+            self.assertFalse((repo / ".codecraft").exists())  # Zero repo pollution!
+            (repo / ".gitignore").write_text("")
+            (repo / "né.txt").write_text("unicode agent file\n")
+            (repo / "app.py").write_text("x = 999\n")
+
+            rb = shadow_txn.rollback_txn(repo, t0["id"])
+            self.assertEqual((repo / ".env").read_text(), "SECRET=keep_me\n")
+            self.assertFalse((repo / "né.txt").exists())
+            self.assertEqual((repo / "app.py").read_text(), "x = 1\n")
+            self.assertIn("safety_backup_id", rb)
+
+            # 3. shadow_txn refuses rollback after branch switch
+            subprocess.run(["git", "checkout", "-b", "feat"], cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            with self.assertRaises(RuntimeError):
+                shadow_txn.rollback_txn(repo, t0["id"])
+
+            # 4. shadow_txn works inside a linked git worktree (.git is a file)
+            wt = root / "linked_wt"
+            subprocess.run(["git", "worktree", "add", "-b", "wt-br", str(wt)], cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            t_wt = shadow_txn.begin_txn(wt, label="wt")
+            (wt / "app.py").write_text("mutated\n")
+            shadow_txn.rollback_txn(wt, t_wt["id"])
+            self.assertEqual((wt / "app.py").read_text(), "x = 1\n")
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=repo, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            # 5. difffuzz subprocess isolation: infinite loop, sys.exit, print() do NOT kill or hang caller
+            bad_fuzz = root / "evil.py"
+            bad_fuzz.write_text(
+                "import sys\n"
+                "def hang(x):\n    while True:\n        pass\n"
+                "def die(x):\n    sys.exit(3)\n"
+                "def noisy(x):\n    print('STDOUT NOISE')\n    return x\n"
+            )
+            r_hang = difffuzz.fuzz_target(f"{bad_fuzz}:hang", kind="int", timeout=1)
+            self.assertFalse(r_hang["passed"])
+            self.assertIn("timed out", r_hang["error"])
+            r_die = difffuzz.fuzz_target(f"{bad_fuzz}:die", kind="int", timeout=3)
+            self.assertFalse(r_die["passed"])
+            self.assertIn("rc=3", r_die["error"])
+            r_noisy = difffuzz.fuzz_target(f"{bad_fuzz}:noisy", kind="int", timeout=3)
+            self.assertTrue(r_noisy["passed"])
+
+            # 6. symindex incremental ref detection for newly added symbol referenced by unchanged file
+            inc = root / "inc_repo"
+            inc.mkdir()
+            (inc / "caller.py").write_text("def use_it():\n    return newly_added_fn(1)\n")
+            (inc / "defs.py").write_text("def existing():\n    return 0\n")
+            symindex.index_repo(inc)
+            self.assertFalse((inc / ".codecraft").exists())  # Zero repo pollution!
+            import time
+            time.sleep(0.02)
+            (inc / "defs.py").write_text("def existing():\n    return 0\n\ndef newly_added_fn(x):\n    return x + 1\n")
+            imp = symindex.impact_radius(inc, "newly_added_fn")
+            self.assertIn("use_it", imp["transitive_callers"])
+
+            # 7. post_edit_check: C syntax error BEFORE missing #include still caught
+            bad_c = root / "syntax_before_inc.c"
+            bad_c.write_text("int broken( { return 1; }\n#include <no_such_sdk_header.h>\n")
+            ok_c, _, _ = post_edit_check.check_file(bad_c)
+            self.assertFalse(ok_c)
+
+            # 8. skeleton: Go generic fn, TS generic method, anonymous default export
+            p_go = root / "gen.go"
+            p_go.write_text("package p\nfunc Map[T any](xs []T) []T { return xs }\n")
+            self.assertIn("Map", [s.name for s in skeleton.extract_file(p_go).symbols])
+            p_ts = root / "gen.ts"
+            p_ts.write_text("export class Box {\n  get<T>(k: string): T { return k as any; }\n}\nexport default function(x: number) { return x; }\n")
+            ts_names = [s.name for s in skeleton.extract_file(p_ts).symbols]
+            self.assertIn("get", ts_names)
+            self.assertIn("default", ts_names)
+
+            # 9. flight_recorder: handled exception on exit_code=0 is NOT reported as Failure
+            ok_exc = root / "handled.py"
+            ok_exc.write_text("def f():\n    try:\n        1 / 0\n    except ZeroDivisionError:\n        return 42\nassert f() == 42\n")
+            tr_ok = flight_recorder.trace_python(root, [str(ok_exc)])
+            self.assertEqual(tr_ok["exit_code"], 0)
+            self.assertFalse(tr_ok["captured_exception"])
+            self.assertTrue(tr_ok["handled_exception"])
+            self.assertIn("Clean exit", tr_ok["report"])
+            self.assertNotIn("Failure", tr_ok["report"])
+
+            # 10. memory: SessionStart injects default repo='global' memories
+            mdb = root / "mem.db"
+            memory.remember("Global rule", "Always run unit tests", db_path=mdb)
+            hook = memory.handle_session_start({"workspacePaths": ["/any/repo"]}, db_path=mdb)
+            self.assertIn("Global rule", hook["injectSteps"][0]["systemMessage"]["systemMessage"])
 
     def test_mcp_stdio_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:

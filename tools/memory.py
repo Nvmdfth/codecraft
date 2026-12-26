@@ -175,13 +175,22 @@ def handle_session_start(payload: dict, db_path: Path | None = None) -> dict:
         return {}
     conn = open_db(db_path)
     rows = conn.execute(
-        "SELECT kind, title, body FROM memories WHERE repo = ? ORDER BY uses DESC, updated_at DESC LIMIT 4",
-        (repo,),
+        """
+        SELECT repo, kind, title, body
+        FROM memories
+        WHERE repo = ? OR repo = 'global'
+        ORDER BY (CASE WHEN repo = ? THEN 0 ELSE 1 END), uses DESC, updated_at DESC
+        LIMIT 4
+        """,
+        (repo, repo),
     ).fetchall()
     conn.close()
     if not rows:
         return {}
-    bullets = "\n".join(f"- [{r['kind']}] {r['title']}: {r['body'][:140]}" for r in rows)
+    bullets = "\n".join(
+        f"- [{r['kind']}{'/' + 'global' if r['repo'] == 'global' else ''}] {r['title']}: {r['body'][:140]}"
+        for r in rows
+    )
     msg = f"CodeCraft episodic memory for {Path(repo).name}:\n{bullets}"
     return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 

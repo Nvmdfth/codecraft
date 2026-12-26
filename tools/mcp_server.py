@@ -121,6 +121,7 @@ TOOLS = [
                 "repo": {"type": "string", "default": "."},
                 "id": {"type": "string", "description": "Optional transaction id (defaults to latest)"},
                 "label": {"type": "string", "default": ""},
+                "force": {"type": "boolean", "default": False, "description": "Allow rollback even if HEAD or branch moved"},
             },
             "required": ["action"],
         },
@@ -270,7 +271,7 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             if act == "diff":
                 return json.dumps(shadow_txn.diff_txn(repo, txn_id=args.get("id")), indent=2), False
             if act == "rollback":
-                return json.dumps(shadow_txn.rollback_txn(repo, txn_id=args.get("id")), indent=2), False
+                return json.dumps(shadow_txn.rollback_txn(repo, txn_id=args.get("id"), force=bool(args.get("force", False))), indent=2), False
             if act == "drop":
                 return json.dumps(shadow_txn.drop_txn(repo, txn_id=args.get("id")), indent=2), False
             is_err = True

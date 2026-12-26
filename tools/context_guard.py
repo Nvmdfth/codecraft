@@ -16,9 +16,13 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 import telemetry  # noqa: E402
 
-SHELL_META = ("|", ">", "<", "&&", "||", ";", "\n", "`", "$(")
+SHELL_META = ("|", ">", "<", "&", ";", "\n", "`", "$(")
 MAX_CAT_LINES = 300
 CAT_HEAD_LINES = 120
+
+
+def _awk_cap(n: int) -> str:
+    return f"awk 'NR<={n}{{print}} NR=={n + 1}{{print \"... [CodeCraft context guard: truncated after {n} lines]\"; exit}}'"
 
 
 def analyze_command(cmd: str, cwd: str | None = None) -> tuple[str | None, str]:
@@ -55,26 +59,31 @@ def analyze_command(cmd: str, cwd: str | None = None) -> tuple[str | None, str]:
             except OSError:
                 pass
 
-    # 2. Bare `git log` without a count limit (-n, --max-count, -<digits>)
+    # 2. Bare `git log` without a count limit (-n, --max-count, -<digits>); insert BEFORE any `--` pathspec
     if prog == "git" and len(parts) >= 2 and parts[1] == "log":
+        before_dd = parts[2 : parts.index("--")] if "--" in parts[2:] else parts[2:]
         has_limit = any(
             a in ("-n", "--max-count")
             or a.startswith(("-n", "--max-count="))
             or re.fullmatch(r"-\d+", a)
-            for a in parts[2:]
+            for a in before_dd
         )
         if not has_limit:
-            return f"{s} -n 25", "added -n 25 cap to unclamped git log"
+            rebuilt = " ".join(shlex.quote(p) for p in [parts[0], parts[1], "-n", "25", *parts[2:]])
+            return rebuilt, "added -n 25 cap to unclamped git log"
 
-    # 3. Bare `git diff` without --stat / --name-only / --shortstat / --numstat
+    # 3. Bare `git diff` without compact flags or exit-code flags
     if prog == "git" and len(parts) >= 2 and parts[1] == "diff":
-        compact_flags = {"--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "--summary"}
-        if not any(a in compact_flags for a in parts[2:]):
-            return f"{s} | head -n 200", "capped unclamped git diff to 200 lines"
+        skip_flags = {
+            "--stat", "--name-only", "--name-status", "--shortstat", "--numstat",
+            "--summary", "--exit-code", "--quiet", "-s", "--check",
+        }
+        if not any(a in skip_flags for a in parts[2:]):
+            return f"{s} | {_awk_cap(200)}", "capped unclamped git diff to 200 lines"
 
     # 4. Bare `find <path>` without -exec/-delete
     if prog == "find" and not any(a in ("-exec", "-execdir", "-delete", "-ok") for a in parts[1:]):
-        return f"{s} | head -n 150", "capped unclamped find output to 150 lines"
+        return f"{s} | {_awk_cap(150)}", "capped unclamped find output to 150 lines"
 
     return None, ""
 

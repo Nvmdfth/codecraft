@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -27,7 +28,9 @@ STOP_REF_SYMBOLS = {
 
 
 def default_db_path(repo: Path) -> Path:
-    d = repo / ".codecraft"
+    base = Path(os.environ.get("PLUGIN_DATA") or (Path.home() / ".codecraft"))
+    key = hashlib.sha256(str(repo.resolve()).encode("utf-8")).hexdigest()[:16]
+    d = base / "repos" / key
     d.mkdir(parents=True, exist_ok=True)
     return d / "symindex.db"
 
@@ -141,6 +144,11 @@ def index_repo(repo: Path, db_path: Path | None = None) -> dict:
         r["rel_path"]: (r["mtime_ns"], r["size"])
         for r in conn.execute("SELECT rel_path, mtime_ns, size FROM files")
     }
+    prev_syms = {
+        r["name"]
+        for r in conn.execute("SELECT DISTINCT name FROM symbols WHERE length(name) >= 3 AND kind NOT IN ('test', 'route')")
+        if r["name"].lower() not in STOP_REF_SYMBOLS
+    }
     current_files = collect_paths(repo)
     current_rel_map = {str(p.relative_to(repo)): p for p in current_files}
 
@@ -210,6 +218,17 @@ def index_repo(repo: Path, db_path: Path | None = None) -> dict:
                 ref_rows.extend(
                     _scan_file_refs(rp, current_rel_map[rp], sym_spans.get(rp, []), known_syms, def_lines)
                 )
+
+            # On incremental updates, if brand-new symbol names were added, scan unchanged files ONLY for those new symbols
+            new_syms = known_syms - prev_syms
+            if not bulk_cold and new_syms:
+                changed_set = set(targets_for_refs)
+                for rp, full_p in current_rel_map.items():
+                    if rp not in changed_set:
+                        ref_rows.extend(
+                            _scan_file_refs(rp, full_p, sym_spans.get(rp, []), new_syms, def_lines)
+                        )
+
             conn.executemany(
                 "INSERT INTO refs(symbol_name, rel_path, line, caller, snippet) VALUES(?,?,?,?,?)",
                 ref_rows,

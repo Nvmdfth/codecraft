@@ -116,9 +116,12 @@ sys.exit(exit_code)
 '''
 
 
-def _format_timeline(exc: dict | None, events: list[dict]) -> str:
+def _format_timeline(exc: dict | None, events: list[dict], exit_code: int = 0) -> str:
+    if exit_code == 0:
+        handled = f" (caught & handled `{exc['type']}` during run)" if exc else ""
+        return f"## Execution Flight Recorder\n**Status**: Clean exit (`exit_code=0`){handled}."
     if not exc and not events:
-        return "No repo-local failure captured."
+        return f"## Execution Flight Recorder\n**Status**: Exited with code `{exit_code}` (no repo-local failure captured)."
     lines = ["## Execution Flight Recorder"]
     if exc:
         loc = f" at `{exc.get('file', '?')}:{exc.get('line', '?')}` in `{exc.get('fn', '?')}`" if exc.get("file") else ""
@@ -173,14 +176,17 @@ def trace_python(repo: Path, target_argv: list[str], max_events: int = 25, timeo
             return {"ok": False, "error": f"Trace timed out after {timeout}s", "elapsed_ms": round((time.monotonic() - t0) * 1000, 1)}
 
         data = json.loads(out_file.read_text()) if out_file.is_file() else {"exit_code": rc, "exception": None, "tail_events": []}
-        exc = data.get("exception")
+        final_rc = data.get("exit_code", rc)
+        raw_exc = data.get("exception")
+        failed_exc = raw_exc if final_rc != 0 else None
         events = data.get("tail_events") or []
-        report = _format_timeline(exc, events)
+        report = _format_timeline(raw_exc, events, exit_code=final_rc)
         return {
-            "exit_code": data.get("exit_code", rc),
-            "captured_exception": bool(exc),
-            "exception": exc,
-            "events_captured": len((exc or {}).get("timeline") or events),
+            "exit_code": final_rc,
+            "captured_exception": bool(failed_exc),
+            "handled_exception": bool(raw_exc and final_rc == 0),
+            "exception": failed_exc,
+            "events_captured": len((failed_exc or {}).get("timeline") or events),
             "report": report,
             "elapsed_ms": round((time.monotonic() - t0) * 1000, 2),
         }

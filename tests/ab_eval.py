@@ -391,13 +391,17 @@ def run_dry(selected_tasks: list[TaskSpec]) -> dict:
     }
 
 
-def run_live_arm(task: TaskSpec, repo: Path, timeout_s: int, model: str | None) -> dict:
+def run_live_arm(task: TaskSpec, repo: Path, timeout_s: int, model: str | None, plugin_data: Path | None = None) -> dict:
     cmd = ["agy", "-p", task.prompt, "--output-format", "json", "--dangerously-skip-permissions"]
     if model:
         cmd.extend(["--model", model])
+    env = os.environ.copy()
+    if plugin_data:
+        env["PLUGIN_DATA"] = str(plugin_data)
+        env["CODECRAFT_TELEMETRY_PATH"] = str(plugin_data / "usage.jsonl")
     t0 = time.monotonic()
     try:
-        proc = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=timeout_s)
+        proc = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=timeout_s)
         dt = round(time.monotonic() - t0, 2)
         rc = proc.returncode
         raw_out = proc.stdout.strip()
@@ -416,39 +420,46 @@ def run_live_arm(task: TaskSpec, repo: Path, timeout_s: int, model: str | None) 
         except Exception:
             parsed = {"raw_len": len(raw_out)}
 
-    # Check whether CodeCraft tools/index were created or referenced
-    used_codecraft = (repo / ".codecraft").exists() or ("codecraft" in raw_out.lower())
+    usage_events = 0
+    if plugin_data and (plugin_data / "usage.jsonl").is_file():
+        usage_events = len((plugin_data / "usage.jsonl").read_text(errors="ignore").splitlines())
+    used_codecraft = usage_events > 0 or ("codecraft" in raw_out.lower())
     return {
         "exit_code": rc,
         "passed": passed,
         "elapsed_s": dt,
         "used_codecraft_signal": used_codecraft,
+        "codecraft_telemetry_events": usage_events,
         "agy_meta": {k: parsed.get(k) for k in ("usage", "tokens", "turns", "steps", "cost") if k in parsed},
         "grade_excerpt": grade_out[:180],
         "stderr": stderr,
     }
 
 
-def run_live(selected_tasks: list[TaskSpec], timeout_s: int, model: str | None) -> dict:
+def run_live(selected_tasks: list[TaskSpec], timeout_s: int, model: str | None, repeats: int = 1) -> dict:
     t0 = time.monotonic()
     pairs = []
     with tempfile.TemporaryDirectory() as tmp:
-        for task in selected_tasks:
-            arm_a = Path(tmp) / f"{task.id}_control"
-            arm_b = Path(tmp) / f"{task.id}_codecraft"
-            stage_workspace(task, arm_a, with_codecraft=False)
-            stage_workspace(task, arm_b, with_codecraft=True)
-            res_a = run_live_arm(task, arm_a, timeout_s, model)
-            res_b = run_live_arm(task, arm_b, timeout_s, model)
-            pairs.append({"task": task.id, "control": res_a, "codecraft": res_b})
+        for rep in range(1, repeats + 1):
+            for task in selected_tasks:
+                arm_a = Path(tmp) / f"r{rep}_{task.id}_control"
+                arm_b = Path(tmp) / f"r{rep}_{task.id}_codecraft"
+                pdata = Path(tmp) / f"r{rep}_{task.id}_pdata"
+                pdata.mkdir(parents=True, exist_ok=True)
+                stage_workspace(task, arm_a, with_codecraft=False)
+                stage_workspace(task, arm_b, with_codecraft=True)
+                res_a = run_live_arm(task, arm_a, timeout_s, model)
+                res_b = run_live_arm(task, arm_b, timeout_s, model, plugin_data=pdata)
+                pairs.append({"repeat": rep, "task": task.id, "control": res_a, "codecraft": res_b})
 
     a_pass = sum(1 for p in pairs if p["control"]["passed"])
     b_pass = sum(1 for p in pairs if p["codecraft"]["passed"])
     a_time = round(sum(p["control"]["elapsed_s"] for p in pairs), 2)
     b_time = round(sum(p["codecraft"]["elapsed_s"] for p in pairs), 2)
-    beneficial = (b_pass >= a_pass) and (b_pass > a_pass or b_time <= a_time * 0.95)
+    beneficial = (b_pass > 0) and (b_pass >= a_pass) and (b_pass > a_pass or b_time <= a_time * 0.95)
     return {
         "mode": "live",
+        "repeats": repeats,
         "beneficial_gate_passed": beneficial,
         "control_pass": f"{a_pass}/{len(pairs)}",
         "codecraft_pass": f"{b_pass}/{len(pairs)}",
@@ -464,6 +475,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Offline validation of tasks, graders, and arm staging")
     parser.add_argument("--live", action="store_true", help="Execute live agy -p A/B trials (requires network/API)")
     parser.add_argument("--tasks", default="", help="Comma-separated task IDs subset (default: all 5)")
+    parser.add_argument("--repeats", type=int, default=1, help="Number of trials per task in live mode")
     parser.add_argument("--timeout", type=int, default=180, help="Per-arm timeout in seconds")
     parser.add_argument("--model", default=None, help="Optional --model override for agy")
     args = parser.parse_args(argv)
@@ -473,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
     assert selected, f"No matching tasks for {args.tasks!r}"
 
     if args.live:
-        summary = run_live(selected, args.timeout, args.model)
+        summary = run_live(selected, args.timeout, args.model, repeats=max(1, args.repeats))
         out_file = ART_DIR / "live_ab_results.json"
     else:
         summary = run_dry(selected)

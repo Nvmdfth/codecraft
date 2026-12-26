@@ -94,13 +94,13 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
 
     if ext == ".c" and shutil.which("gcc"):
         ok_c, chk_c, err_c = _run_cmd(["gcc", "-fsyntax-only", "-I", str(path.parent), "-x", "c", str(path)], "gcc-syntax", timeout)
-        if not ok_c and "No such file or directory" in err_c and "#include" in err_c:
+        if not ok_c and "No such file or directory" in err_c and "#include" in err_c and not any(": error:" in ln for ln in err_c.splitlines()):
             return True, "gcc-missing-hdr", ""
         return ok_c, chk_c, err_c
 
     if ext in (".cpp", ".cc", ".cxx") and shutil.which("g++"):
         ok_c, chk_c, err_c = _run_cmd(["g++", "-fsyntax-only", "-I", str(path.parent), "-x", "c++", str(path)], "g++-syntax", timeout)
-        if not ok_c and "No such file or directory" in err_c and "#include" in err_c:
+        if not ok_c and "No such file or directory" in err_c and "#include" in err_c and not any(": error:" in ln for ln in err_c.splitlines()):
             return True, "g++-missing-hdr", ""
         return ok_c, chk_c, err_c
 

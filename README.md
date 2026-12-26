@@ -1,8 +1,8 @@
 # CodeCraft v1.0 — Antigravity CLI Plugin
 
-Portable, zero-dependency Antigravity CLI (`agy`) plugin that equips Gemini with empirically proven code navigation, dirty-tree-safe atomic edit transactions, repo architecture DNA, zero-print execution flight recording, instant verification, fuzzing, episodic memory, and verifiable ROI receipts.
+Portable, zero-dependency Antigravity CLI (`agy`) plugin bundling code navigation, dirty-tree-safe atomic edit transactions, repo architecture DNA, zero-print execution flight recording, instant syntax/AST checks, subprocess-isolated fuzzing, episodic memory, and session ROI receipts.
 
-Works on any Linux, macOS, ARM64, or x86_64 machine with Python 3.10+. Backed by 25 documented lab experiments in `/home/pi/Projects/pi-autolab/experiments/`.
+Works on any Linux, macOS, ARM64, or x86_64 machine with Python 3.10+. Per-repo state is stored outside target repositories under `${PLUGIN_DATA:-~/.codecraft}/repos/` so target git trees stay clean.
 
 ## Plugin Structure (Native Antigravity Spec)
 ```text
@@ -17,15 +17,18 @@ codecraft/
 └── tests/              # Unit, stress, ReDoS, and controlled A/B eval suites
 ```
 
-## Verification & Mandatory E2E Promotion Gates
-Every addition to CodeCraft must pass all four gates:
-```bash
-cd /home/pi/Projects/codecraft
-python3 -m unittest discover -s tests -v    # Unit, hooks, ReDoS, polyglot, txn, DNA, trace, MCP
-python3 tests/stress_check.py               # Scale & token-cut stress gate
-python3 tests/ab_eval.py --dry-run          # 5-task A/B staging & grader verification
-python3 tests/ab_eval.py --live             # Live agy -p A/B benefit gate (requires API access)
-```
+## Verification Gates
+- **Verified offline/local gates** (all passing on every commit):
+  ```bash
+  cd /home/pi/Projects/codecraft
+  python3 -m unittest discover -s tests -v    # Unit, hooks, safety, polyglot, txn, DNA, trace, MCP
+  python3 tests/stress_check.py               # Scale & token-cut stress gate
+  python3 tests/ab_eval.py --dry-run          # 5-task A/B staging & hidden grader verification
+  ```
+- **Live agent A/B benefit gate** *(not yet passed — requires outbound API access outside offline sandbox)*:
+  ```bash
+  python3 tests/ab_eval.py --live --repeats 2
+  ```
 
 ## Installation
 ```bash

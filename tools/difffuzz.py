@@ -450,6 +450,69 @@ def fuzz_js_target(
     return json.loads(proc.stdout.strip())
 
 
+def fuzz_py_subprocess(
+    target: str,
+    kind: str = "str",
+    mode: str = "no-crash",
+    ref: str | None = None,
+    dec: str | None = None,
+    count: int = 120,
+    seed: int = 42,
+    args_template: list[Any] | None = None,
+    timeout: int = 10,
+) -> dict:
+    """Run Python fuzz target in an isolated subprocess with timeout so hangs/sys.exit/print cannot harm MCP server."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out_path = Path(tmp) / "fuzz_out.json"
+        worker = (
+            "import json, sys\n"
+            f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+            "import difffuzz\n"
+            "req = json.loads(sys.stdin.read())\n"
+            "fn = difffuzz._load_callable(req['target'])\n"
+            "ref_fn = difffuzz._load_callable(req['ref']) if req['ref'] else None\n"
+            "dec_fn = difffuzz._load_callable(req['dec']) if req['dec'] else None\n"
+            "res = difffuzz.fuzz_callable(fn, req['kind'], req['mode'], ref_fn=ref_fn, dec_fn=dec_fn, "
+            "count=req['count'], seed=req['seed'], args_template=req['args_template'])\n"
+            f"open({str(out_path)!r}, 'w').write(json.dumps(res))\n"
+        )
+        payload = {
+            "target": _resolve_spec(target),
+            "ref": _resolve_spec(ref),
+            "dec": _resolve_spec(dec),
+            "kind": kind,
+            "mode": mode,
+            "count": count,
+            "seed": seed,
+            "args_template": args_template,
+        }
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", worker],
+                input=json.dumps(payload),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                "passed": False,
+                "mode": mode,
+                "kind": kind,
+                "error": f"Fuzz target timed out after {timeout}s (possible infinite loop)",
+            }
+        if out_path.is_file():
+            return json.loads(out_path.read_text(encoding="utf-8"))
+        return {
+            "passed": False,
+            "mode": mode,
+            "kind": kind,
+            "error": f"Fuzz target exited abnormally (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:200]}",
+        }
+
+
 def fuzz_target(
     target: str,
     kind: str = "str",
@@ -459,18 +522,16 @@ def fuzz_target(
     count: int = 120,
     seed: int = 42,
     args_template: list[Any] | None = None,
+    timeout: int = 10,
 ) -> dict:
-    """Unified entrypoint supporting Python (.py:fn) and JS/TS (.js/.mjs/.ts/.tsx:fn) callables."""
+    """Unified entrypoint supporting Python (.py:fn) and JS/TS (.js/.mjs/.ts/.tsx:fn) callables, always subprocess-isolated."""
     file_part = target.rsplit(":", 1)[0]
     if Path(file_part).suffix.lower() in (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
         return fuzz_js_target(
             target, kind=kind, mode=mode, ref=ref, dec=dec, count=count, seed=seed, args_template=args_template
         )
-    fn = _load_callable(target)
-    ref_fn = _load_callable(ref) if ref else None
-    dec_fn = _load_callable(dec) if dec else None
-    return fuzz_callable(
-        fn, kind, mode, ref_fn=ref_fn, dec_fn=dec_fn, count=count, seed=seed, args_template=args_template
+    return fuzz_py_subprocess(
+        target, kind=kind, mode=mode, ref=ref, dec=dec, count=count, seed=seed, args_template=args_template, timeout=timeout
     )
 
 

@@ -277,12 +277,13 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
             ("interface", re.compile(r"^\s*(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)")),
             ("type", re.compile(r"^\s*(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*[=<]")),
             ("enum", re.compile(r"^\s*(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)")),
-            ("function", re.compile(r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(")),
+            ("function", re.compile(r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>\n]{1,60}>)?\s*\(")),
+            ("function", re.compile(r"^\s*export\s+default\s+(?:async\s+)?(?:function\s*\*?\s*\(|(?:<[^>\n]{1,60}>\s*)?(?:\([^)\n]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]{1,80})?=>)")),
             ("function", re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]{1,80})?=\s*(?:async\s+)?(?:<[^>\n]{1,80}>\s*)?(?:\([^)\n]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]{1,80})?=>")),
             ("route", re.compile(r"^\s*(?:router|app)\.(get|post|put|patch|delete|use)\s*\(")),
             ("test", re.compile(r"^\s*(?:describe|test|it)\s*\(")),
         ]
-        method_re = re.compile(r"^\s+(?:(?:public|private|protected|static|readonly|async)\s+)*([A-Za-z_$][\w$]*)\s*\([^;\n]*\)\s*(?::\s*[^={\n]{1,80})?\{")
+        method_re = re.compile(r"^\s+(?:(?:public|private|protected|static|readonly|async)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>\n]{1,60}>)?\s*\([^;\n]*\)\s*(?::\s*[^={\n]{1,80})?\{")
         method_skip = {"if", "for", "while", "switch", "catch", "return", "new"}
     elif lang in ("c", "cpp"):
         imp_re = re.compile(r"^\s*#\s*include\s+[<\"][^>\"]+[>\"]")
@@ -319,8 +320,8 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
             ("struct", re.compile(r"^\s*type\s+([A-Za-z_]\w*)\s+struct\b")),
             ("interface", re.compile(r"^\s*type\s+([A-Za-z_]\w*)\s+interface\b")),
             ("type", re.compile(r"^\s*type\s+([A-Za-z_]\w*)\s+")),
-            ("method", re.compile(r"^\s*func\s*\([^)]+\)\s*([A-Za-z_]\w*)\s*\(")),
-            ("function", re.compile(r"^\s*func\s+([A-Za-z_]\w*)\s*\(")),
+            ("method", re.compile(r"^\s*func\s*\([^)]+\)\s*([A-Za-z_]\w*)\s*(?:\[[^\]\n]{1,60}\])?\s*\(")),
+            ("function", re.compile(r"^\s*func\s+([A-Za-z_]\w*)\s*(?:\[[^\]\n]{1,60}\])?\s*\(")),
         ]
         method_re = None
         method_skip = set()
@@ -394,7 +395,7 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
                 m = pat.match(clean if lang not in ("c", "cpp") or kind != "macro" else raw)
                 if not m:
                     continue
-                name = m.group(1).strip() if m.lastindex else kind
+                name = m.group(1).strip() if m.lastindex else ("default" if kind == "function" else kind)
                 if kind in ("route", "test"):
                     # Pull concise label from raw line (first quoted string)
                     qm = re.search(r"""['"`]([^'"`\n]{1,80})['"`]""", raw)
