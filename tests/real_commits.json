@@ -1,0 +1,118 @@
+[
+  {
+    "id": "rollcall-mahjong-kong",
+    "repo": "/home/pi/Projects/RollCall",
+    "commit": "7e22138",
+    "lang": "typescript",
+    "tests": [
+      "packages/games/mahjong/tests/rules.test.ts"
+    ],
+    "cmd": [
+      "bun",
+      "test",
+      "packages/games/mahjong/tests/rules.test.ts"
+    ],
+    "cwd_sub": "",
+    "symlinks": [
+      "node_modules",
+      "packages/engine/node_modules",
+      "packages/games/mahjong/node_modules"
+    ],
+    "prompt": "In Mahjong, opponents can currently see the tile identities of another player's concealed kong in projected game state and events, and an open kong is allowed even when the dead wall is empty. Fix both issues and add regression tests."
+  },
+  {
+    "id": "bookbinder-tx-409",
+    "repo": "/home/pi/Projects/BookBinder",
+    "commit": "f93359e",
+    "lang": "javascript",
+    "tests": [
+      "backend/tests/helpers/testApp.js",
+      "backend/tests/ingestion.test.js",
+      "backend/tests/transaction.test.js"
+    ],
+    "cmd": [
+      "./node_modules/.bin/jest",
+      "tests/ingestion.test.js",
+      "tests/transaction.test.js"
+    ],
+    "cwd_sub": "backend",
+    "symlinks": [
+      "backend/node_modules"
+    ],
+    "prompt": "Book ingestion has three transaction/concurrency bugs: (1) rejecting a duplicate shelf mapping with HTTP 409 still commits prior writes (title updates / barcode alias changes) instead of rolling back, (2) concurrent ingestion of the same new ISBN fails with a 500 unique-constraint error instead of reusing the winning catalog row, and (3) a broken DB client after rollback can be returned to the pool instead of discarded. Fix these and cover them with tests."
+  },
+  {
+    "id": "retort-security-harden",
+    "repo": "/home/pi/Projects/Retort",
+    "commit": "6560fcc",
+    "lang": "typescript",
+    "tests": [
+      "src/server/__tests__/securityHardening.test.ts",
+      "src/server/__tests__/socketServer.test.ts"
+    ],
+    "cmd": [
+      "bun",
+      "test",
+      "src/server/__tests__/securityHardening.test.ts",
+      "src/server/__tests__/socketServer.test.ts"
+    ],
+    "cwd_sub": "",
+    "symlinks": [
+      "node_modules"
+    ],
+    "prompt": "Harden the game server for public deployment: replace wildcard CORS with origin validation (allowing local networks and *.wanmedia.net), track admin authentication brute-force lockouts by client IP (respecting CF-Connecting-IP / X-Forwarded-For) rather than per-socket, and rate-limit room creation per IP. Add tests covering these guards."
+  },
+  {
+    "id": "solitaire-hint-engine",
+    "repo": "/home/pi/Projects/solitaire",
+    "commit": "16298d6",
+    "lang": "typescript",
+    "tests": [
+      "tests/hintengine.test.ts"
+    ],
+    "cmd": [
+      "bun",
+      "test",
+      "tests/hintengine.test.ts"
+    ],
+    "cwd_sub": "",
+    "symlinks": [
+      "node_modules"
+    ],
+    "prompt": "The Klondike hint engine suggests recycling or drawing from stock/waste even when cycling through the remaining cards cannot produce any playable move, causing an endless useless hint loop. Fix the hint engine so it only suggests stock/waste cycling when it can actually expose a playable move, and returns null when truly stuck."
+  },
+  {
+    "id": "gev-places-500km-cap",
+    "repo": "/home/pi/Projects/gods-eye-view",
+    "commit": "75e345aa0",
+    "lang": "javascript",
+    "tests": [
+      "src/data/wikidataCities.test.mjs"
+    ],
+    "cmd": [
+      "node",
+      "--test",
+      "src/data/wikidataCities.test.mjs"
+    ],
+    "cwd_sub": "",
+    "symlinks": [],
+    "prompt": "Small places are still showing up beyond the 500 km visibility cutoff whenever a coarse map tile extends past 500 km. Ensure small places stop at 500 km even in tiles that span across that boundary, and add a unit test."
+  },
+  {
+    "id": "gev-area-highlight-click",
+    "repo": "/home/pi/Projects/gods-eye-view",
+    "commit": "e83478cda",
+    "lang": "javascript",
+    "tests": [
+      "src/ui/areaHighlight.test.mjs"
+    ],
+    "cmd": [
+      "node",
+      "--test",
+      "src/ui/areaHighlight.test.mjs"
+    ],
+    "cwd_sub": "",
+    "symlinks": [],
+    "prompt": "When an area is open on the map, its highlight overlay intercepts clicks so users cannot click through to features underneath it. Fix the highlight overlay so clicks pass through to underlying features and add a unit test."
+  }
+]
