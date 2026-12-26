@@ -491,6 +491,29 @@ class CodeCraftTests(unittest.TestCase):
                 if saved is not None:
                     os.environ["PLUGIN_DATA"] = saved
 
+    def test_state_paths_shared_across_plugin_and_shell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "r"
+            repo.mkdir()
+            saved = {k: os.environ.get(k) for k in ("PLUGIN_DATA", "CODECRAFT_STATE_DIR", "CODECRAFT_TELEMETRY_PATH")}
+            try:
+                os.environ["CODECRAFT_STATE_DIR"] = str(Path(tmp) / "state")
+                os.environ.pop("CODECRAFT_TELEMETRY_PATH", None)
+                os.environ["PLUGIN_DATA"] = str(Path(tmp) / "plugin_only")
+                tel_plugin = telemetry.default_log_path()
+                mem_plugin = memory.default_db_path()
+                sym_plugin = symindex.default_db_path(repo)
+                os.environ.pop("PLUGIN_DATA", None)
+                self.assertEqual(tel_plugin, telemetry.default_log_path())
+                self.assertEqual(mem_plugin, memory.default_db_path())
+                self.assertEqual(sym_plugin, symindex.default_db_path(repo))
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
     def test_ab_results_are_archived_not_overwritten(self):
         sys.path.insert(0, str(ROOT / "tests"))
         import ab_eval
@@ -519,6 +542,8 @@ class CodeCraftTests(unittest.TestCase):
             env = os.environ.copy()
             env["PLUGIN_ROOT"] = str(ROOT)
             env["PLUGIN_DATA"] = tmp
+            env["CODECRAFT_STATE_DIR"] = tmp
+            env["CODECRAFT_TELEMETRY_PATH"] = str(Path(tmp) / "usage.jsonl")
             proc = subprocess.Popen(
                 [sys.executable, str(ROOT / "tools/mcp_server.py")],
                 stdin=subprocess.PIPE,

@@ -15,10 +15,10 @@ def default_log_path() -> Path:
     override = os.environ.get("CODECRAFT_TELEMETRY_PATH")
     if override:
         p = Path(override)
-    elif os.environ.get("PLUGIN_DATA"):
-        p = Path(os.environ["PLUGIN_DATA"]) / "usage.jsonl"
     else:
-        p = Path.home() / ".codecraft" / "usage.jsonl"
+        # Not PLUGIN_DATA: shell `receipt` must see events written by MCP/hooks
+        base = Path(os.environ.get("CODECRAFT_STATE_DIR") or (Path.home() / ".codecraft"))
+        p = base / "usage.jsonl"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 

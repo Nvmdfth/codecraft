@@ -33,7 +33,8 @@ STOP_REF_SYMBOLS = {
 
 
 def default_db_path(repo: Path) -> Path:
-    base = Path(os.environ.get("PLUGIN_DATA") or (Path.home() / ".codecraft"))
+    # Not PLUGIN_DATA: shell `impact`/`testselect` must share the MCP symbol index
+    base = Path(os.environ.get("CODECRAFT_STATE_DIR") or (Path.home() / ".codecraft"))
     key = hashlib.sha256(str(repo.resolve()).encode("utf-8")).hexdigest()[:16]
     d = base / "repos" / key
     d.mkdir(parents=True, exist_ok=True)

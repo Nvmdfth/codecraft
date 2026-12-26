@@ -399,6 +399,7 @@ def run_live_arm(task: TaskSpec, repo: Path, timeout_s: int, model: str | None, 
     env = os.environ.copy()
     if plugin_data:
         env["PLUGIN_DATA"] = str(plugin_data)
+        env["CODECRAFT_STATE_DIR"] = str(plugin_data)
         env["CODECRAFT_TELEMETRY_PATH"] = str(plugin_data / "usage.jsonl")
     t0 = time.monotonic()
     try:

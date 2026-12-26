@@ -15,11 +15,8 @@ from pathlib import Path
 
 
 def default_db_path() -> Path:
-    plugin_data = os.environ.get("PLUGIN_DATA")
-    if plugin_data:
-        base = Path(plugin_data)
-    else:
-        base = Path.home() / ".codecraft"
+    # Not PLUGIN_DATA: shell `memory` must share the DB used by SessionStart/MCP
+    base = Path(os.environ.get("CODECRAFT_STATE_DIR") or (Path.home() / ".codecraft"))
     base.mkdir(parents=True, exist_ok=True)
     return base / "memory.db"
 
