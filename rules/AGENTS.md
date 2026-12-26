@@ -9,4 +9,10 @@ Use built-in tools by default (`rg`, `view_file`, `run_command`). Use CodeCraft 
 - Pure parsing or math code needs edge cases: `codecraft_verify` `difffuzz`.
 - A non-obvious fix or repo quirk worth keeping: `codecraft_memory` `remember` with the workspace path.
 
-Pass absolute paths. If the post-edit check reports an error, fix it before going on.
+Prove work by running it. `codecraft` is this plugin's `bin/codecraft`; run these with `run_command`:
+
+- Fixing a bug: `codecraft repro record -- <failing cmd>` before editing, `codecraft repro check` after.
+- Wrote a test with a change: `codecraft prove -- <test cmd>`. A test that passes without your change proves nothing.
+- Suite may already be failing: `codecraft baseline record -- <test cmd>` before editing, `baseline check` after.
+
+Pass absolute paths to MCP tools. If the post-edit check reports an error, fix it before going on.

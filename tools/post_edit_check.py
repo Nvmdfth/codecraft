@@ -19,6 +19,10 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 import quick_audit  # noqa: E402
 import telemetry  # noqa: E402
+from symindex import TEST_FILE_RE  # noqa: E402
+
+ASSERT_RE = re.compile(r"\bassert\w*\b|\bexpect\s*\(")
+SKIP_RE = re.compile(r"unittest\.skip|mark\.(?:skip|xfail)|\.(?:skip|todo)\s*\(|\bxit\s*\(|\bt\.Skip\w*\(|@(?:Ignore|Disabled)\b")
 
 
 def _check_error_bugs(path: Path) -> tuple[bool, str, str]:
@@ -38,8 +42,33 @@ def _check_error_bugs(path: Path) -> tuple[bool, str, str]:
     return False, "quick-audit", "\n".join(lines)
 
 
+def _weakened_test_note(path: Path) -> str:
+    """Compare a test file with HEAD: fewer assertions or more skips is worth saying out loud."""
+    if not TEST_FILE_RE.search(path.as_posix()):
+        return ""
+    proc = subprocess.run(["git", "show", f"HEAD:./{path.name}"], cwd=path.parent, capture_output=True, text=True, errors="replace")
+    if proc.returncode != 0:
+        return ""
+    old, new = proc.stdout, path.read_text(encoding="utf-8", errors="replace")
+    found = []
+    lost = len(ASSERT_RE.findall(old)) - len(ASSERT_RE.findall(new))
+    if lost > 0:
+        found.append(f"{lost} fewer assertion(s)")
+    added = len(SKIP_RE.findall(new)) - len(SKIP_RE.findall(old))
+    if added > 0:
+        found.append(f"{added} added skip marker(s)")
+    return f"{path.name} has {' and '.join(found)} compared with the last commit. If that was not intended, restore them; if it was, tell the user why." if found else ""
+
+
 def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
-    """Return (ok, checker_name, error_message)."""
+    """Return (ok, checker_name, error_message_or_note)."""
+    ok, checker, message = _check_syntax(path, timeout)
+    if ok and not message and path.is_file():
+        message = _weakened_test_note(path)
+    return ok, checker, message
+
+
+def _check_syntax(path: Path, timeout: float) -> tuple[bool, str, str]:
     if not path.is_file():
         return True, "skip", ""
     ext = path.suffix.lower()

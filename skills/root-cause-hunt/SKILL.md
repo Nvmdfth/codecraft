@@ -8,7 +8,7 @@ description: >-
 
 # Root-Cause Hunt
 
-Start by reading the error. Use a step only when it answers an open question.
+Start by reading the error. If it is a command you can run, save it first: `../../bin/codecraft repro record -- <cmd>` (path relative to this skill), and finish with `repro check`. A new test can be shaped to a wrong fix; the original reproduction cannot. Use a step only when it answers an open question.
 
 1. **Log too big to read:** `<cmd> > /tmp/run.log 2>&1`, then `codecraft_debug(action="triage", repo=<abs repo>, log_path="/tmp/run.log")`.
 2. **Python, cause not in the traceback:** `codecraft_debug(action="trace", repo=<abs repo>, target_argv=[...])` shows variable changes before the failure.

@@ -13,6 +13,9 @@ COMMANDS = {
     "skeleton": ("skeleton", "Outline files/directories (10 languages, exact line anchors)"),
     "symindex": ("symindex", "Index repo symbols, refs, and impact radius"),
     "txn": ("shadow_txn", "Dirty-tree-safe atomic snapshots (begin/diff/rollback/drop)"),
+    "prove": ("proof", "Red-green proof: new tests must fail without your change (prove -- <cmd>)"),
+    "repro": ("proof", "Record a failing command, re-run it after the fix (repro record|check)"),
+    "baseline": ("proof", "Record existing test failures, report new ones (baseline record|check)"),
     "check": ("post_edit_check", "Run fast syntax + error-only AST check (--check <file>)"),
     "audit": ("quick_audit", "Run <15ms static bug & HTML/WebGL micro-linter"),
     "testselect": ("testselect", "Select minimal affected tests from git diff"),
@@ -42,6 +45,8 @@ def main() -> int:
     mod = __import__(mod_name)
     if cmd == "mcp":
         return mod.serve_stdio()
+    if mod_name == "proof":
+        return mod.main(sys.argv[2:], tool=cmd)
     return mod.main(sys.argv[2:])
 
 

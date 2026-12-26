@@ -2,7 +2,7 @@
 
 A zero-dependency Antigravity CLI (`agy`) plugin: a post-edit syntax check, file outlines, working-tree snapshots, and a few on-demand verify and debug tools.
 
-**Status:** whether it makes `agy` cheaper, faster or more correct has **not been measured**. The unit tests show the tools work, not that an agent does better with them. See `OPUS_REVIEW.md`.
+**Status:** whether it makes `agy` cheaper, faster or more correct has **not been measured**. The unit tests show the tools work, not that an agent does better with them. See `REVIEW_HANDOFF.md`.
 
 Works on Linux and macOS with Python 3.10+. State is kept outside target repositories, under `~/.codecraft/`.
 
@@ -11,7 +11,7 @@ Works on Linux and macOS with Python 3.10+. State is kept outside target reposit
 codecraft/
 ├── plugin.json         # Manifest
 ├── mcp_config.json     # Local stdio MCP server (5 tools, 13 actions)
-├── hooks.json          # SessionStart + PostToolUse hooks
+├── hooks.json          # SessionStart + PostToolUse + Stop hooks
 ├── rules/AGENTS.md     # Short routing rules
 ├── skills/             # safe-refactor, root-cause-hunt
 ├── tools/              # Python modules and MCP server
@@ -41,5 +41,9 @@ agy plugin install /home/pi/Projects/codecraft
   - `codecraft_debug`: `triage` (reads a log file) · `trace` (Python)
   - `codecraft_txn`: `begin` · `diff` · `rollback` · `drop`. Rollback also removes files anyone created after `begin`; it lists them and takes a backup first.
   - `codecraft_memory`: `remember` · `recall` · `forget`
-- **Hooks:** `SessionStart` shows saved lessons; `PostToolUse` checks syntax and a few error-level bug patterns.
+- **Hooks:** `SessionStart` shows saved lessons; `PostToolUse` checks syntax, a few error-level bug patterns, and notes a test file that lost assertions or gained skips; `Stop` sends the agent back once if it edited code and ran nothing.
+- **Evidence by execution** (CLI, so agy's command approval applies):
+  - `prove -- <cmd>`: changed tests must fail without your source changes and pass with them. Judges the run as a whole, not each fix.
+  - `repro record -- <cmd>` / `repro check`: the original failure must be gone.
+  - `baseline record -- <cmd>` / `baseline check`: tells new test failures from old ones.
 - **CLI only:** `bisect`, `audit`, `receipt` (activity counts, or `--bench <repo>`), `stats`.

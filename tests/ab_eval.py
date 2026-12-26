@@ -351,7 +351,7 @@ def stage_workspace(task: TaskSpec, dest: Path, with_codecraft: bool) -> None:
         shutil.copytree(
             PLUGIN_SRC,
             plug_dir,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", ".codecraft", "tests", "CLAUDE_REVIEW.md", "OPUS_REVIEW.md"),
+            ignore=shutil.ignore_patterns(".git", "__pycache__", ".codecraft", "tests", "REVIEW_HANDOFF.md"),
         )
 
 

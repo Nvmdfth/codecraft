@@ -21,5 +21,14 @@
         ]
       }
     ]
+  },
+  "codecraft-stop-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./tools/stop_gate.py",
+        "timeout": 10
+      }
+    ]
   }
 }
