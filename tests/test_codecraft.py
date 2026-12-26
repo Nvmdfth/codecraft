@@ -73,12 +73,25 @@ class CodeCraftTests(unittest.TestCase):
             bad_cpp.write_text("int f(int x) { return x }\n")
             self.assertIn("overwriteResult", post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(bad_cpp)}}}))
 
-            # TypeScript difffuzz
+            # TypeScript difffuzz (single-arg & multi-arg slot binding)
             ts_f = root / "norm.ts"
-            ts_f.write_text('export function norm(s: string): string { return s.replaceAll("//", "/"); }\n')
+            ts_f.write_text(
+                'export function norm(s: string): string { return s.replaceAll("//", "/"); }\n'
+                'export function clamp(x: number, hi: number): number { return x > hi ? hi : x; }\n'
+            )
             fres = difffuzz.fuzz_target(f"{ts_f}:norm", kind="str", mode="idempotent")
             self.assertFalse(fres["passed"])
             self.assertEqual(fres["minimal_counterexample"], '"///"')
+
+            mres = difffuzz.fuzz_target(f"{ts_f}:clamp", kind="int", mode="idempotent", args_template=[None, 10])
+            self.assertTrue(mres["passed"])
+
+            # HTML/WebGL quick_audit rules
+            (root / "bad.html").write_text('<html><head><link rel="stylesheet" href="./nope.css"></head></html>\n')
+            (root / "gl.js").write_text("const r = new THREE.WebGLRenderer();\n")
+            aud_web = quick_audit.audit_target(root)
+            web_rules = {f["rule"] for f in aud_web["findings"]}
+            self.assertTrue({"WEB001", "WEB002", "WEB003", "JS005"}.issubset(web_rules))
 
     def test_skeleton_redos_regression_and_routes_tests(self):
         import time

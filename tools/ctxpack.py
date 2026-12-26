@@ -82,13 +82,13 @@ def pack_context(
                 candidates.append(Chunk(100, "trace-anchor", rel, max(1, ln - 8), ln + 8, f"L{ln}", body))
 
     # 2. Extract symbol candidates via FTS5 search
-    hits = search_symbols(repo, query, limit=8, db_path=db_path)
+    hits = search_symbols(repo, query, limit=8, db_path=db_path, auto_refresh=False)
     if not hits:
         # Try individual identifier words inside a natural-language query or traceback
         words = [w for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", query) if len(w) >= 3]
         seen_ids: set[tuple[str, int]] = set()
         for w in words[:8]:
-            for h in search_symbols(repo, w, limit=3, db_path=db_path):
+            for h in search_symbols(repo, w, limit=3, db_path=db_path, auto_refresh=False):
                 key = (h["rel_path"], h["line"])
                 if key not in seen_ids:
                     seen_ids.add(key)
@@ -105,7 +105,7 @@ def pack_context(
 
     # 3. Pull callers & test files via impact_radius for top 2 symbols
     for sym in target_syms[:2]:
-        imp = impact_radius(repo, sym, depth=2, db_path=db_path)
+        imp = impact_radius(repo, sym, depth=2, db_path=db_path, auto_refresh=False)
         for hop_str, items in imp["hops"].items():
             hop = int(hop_str)
             prio = 75 if hop == 1 else 55
@@ -119,7 +119,7 @@ def pack_context(
         for tf in imp["test_files"][:2]:
             sk = extract_file(repo / tf)
             if sk:
-                refs = find_refs(repo, sym, db_path=db_path)["references"]
+                refs = find_refs(repo, sym, db_path=db_path, auto_refresh=False)["references"]
                 t_lines = [r["line"] for r in refs if r["rel_path"] == tf]
                 if t_lines:
                     ln = t_lines[0]

@@ -42,11 +42,11 @@ python3 tests/ab_eval.py --live
   /home/pi/Projects/codecraft/bin/codecraft --help
   ```
 
-## Components (v0.4 — 7 Consolidated MCP Tools, 3 Hooks, 2 Playbook Skills)
+## Components (v0.5 — 7 Consolidated MCP Tools, 3 Hooks, 2 Playbook Skills)
 - **MCP Server (`mcp_config.json` + `tools/mcp_server.py`)** — 7 crisp, zero-dilution stdio JSON-RPC tools:
   - `codecraft_skeleton` — Polyglot outliner (**Python, JS/JSX, TS/TSX, C/C++, Rust, Go, Java, Kotlin, Swift, C#**, ~90% token cut)
-  - `codecraft_explore` — `search` (FTS5 BM25) · `impact` (transitive callers/tests) · `pack` (token-budgeted slices)
-  - `codecraft_verify` — `verify_anchors` · `audit` (`<15 ms` bug scan) · `select_tests` (diff-driven) · `difffuzz` (**Python & JS/TS** property/diff fuzzer)
+  - `codecraft_explore` — `search` (auto-refresh FTS5 BM25) · `impact` (transitive callers/tests) · `pack` (token-budgeted slices)
+  - `codecraft_verify` — `verify_anchors` · `audit` (`<15 ms` Python/JS/TS/HTML/WebGL scan) · `select_tests` (diff-driven) · `difffuzz` (**Python & JS/TS** single + multi-arg property/diff fuzzer)
   - `codecraft_triage` — Noisy failure-log/traceback compressor (Python, JS/TS, C/C++, Rust, Go, Java/Kotlin, C#, ~97% token cut)
   - `codecraft_bisect` — Non-destructive temporary-worktree `git bisect` + triage
   - `codecraft_memory` — `remember` · `recall` · `forget` (SQLite FTS5 + recency)

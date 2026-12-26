@@ -25,7 +25,7 @@ import telemetry  # noqa: E402
 import testselect  # noqa: E402
 import triage  # noqa: E402
 
-SERVER_INFO = {"name": "codecraft", "version": "0.4.0"}
+SERVER_INFO = {"name": "codecraft", "version": "0.5.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
@@ -80,6 +80,7 @@ TOOLS = [
                 },
                 "kind": {"type": "string", "enum": ["str", "int", "float", "list_int", "json"], "default": "str"},
                 "mode": {"type": "string", "enum": ["no-crash", "idempotent", "roundtrip", "differential"], "default": "no-crash"},
+                "args_template": {"type": "array", "description": "Multi-arg template using null for fuzz slot, e.g. [null, 10]"},
                 "depth": {"type": "integer", "default": 3},
                 "count": {"type": "integer", "default": 120},
             },
@@ -204,6 +205,7 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
                     ref=args.get("ref"),
                     dec=args.get("dec"),
                     count=int(args.get("count", 120)),
+                    args_template=args.get("args_template"),
                 )
                 return json.dumps(res, indent=2), False
             is_err = True

@@ -236,10 +236,11 @@ def index_repo(repo: Path, db_path: Path | None = None) -> dict:
     }
 
 
-def search_symbols(repo: Path, query: str, limit: int = 15, db_path: Path | None = None) -> list[dict]:
-    db_path = db_path or default_db_path(repo.resolve())
-    if not db_path.exists():
-        index_repo(repo, db_path)
+def search_symbols(repo: Path, query: str, limit: int = 15, db_path: Path | None = None, auto_refresh: bool = True) -> list[dict]:
+    repo_r = repo.resolve()
+    db_path = db_path or default_db_path(repo_r)
+    if auto_refresh or not db_path.exists():
+        index_repo(repo_r, db_path)
     conn = open_db(db_path)
     # Build safe FTS5 token query
     tokens = [re.sub(r"[^A-Za-z0-9_]", "", t) for t in query.split()]
@@ -264,10 +265,11 @@ def search_symbols(repo: Path, query: str, limit: int = 15, db_path: Path | None
     return [dict(r) for r in rows]
 
 
-def find_refs(repo: Path, symbol: str, limit: int = 40, db_path: Path | None = None) -> dict:
-    db_path = db_path or default_db_path(repo.resolve())
-    if not db_path.exists():
-        index_repo(repo, db_path)
+def find_refs(repo: Path, symbol: str, limit: int = 40, db_path: Path | None = None, auto_refresh: bool = True) -> dict:
+    repo_r = repo.resolve()
+    db_path = db_path or default_db_path(repo_r)
+    if auto_refresh or not db_path.exists():
+        index_repo(repo_r, db_path)
     conn = open_db(db_path)
     defs = [
         dict(r)
@@ -287,10 +289,11 @@ def find_refs(repo: Path, symbol: str, limit: int = 40, db_path: Path | None = N
     return {"symbol": symbol, "definitions": defs, "references": refs, "ref_count": len(refs)}
 
 
-def impact_radius(repo: Path, symbol: str, depth: int = 2, db_path: Path | None = None) -> dict:
-    db_path = db_path or default_db_path(repo.resolve())
-    if not db_path.exists():
-        index_repo(repo, db_path)
+def impact_radius(repo: Path, symbol: str, depth: int = 2, db_path: Path | None = None, auto_refresh: bool = True) -> dict:
+    repo_r = repo.resolve()
+    db_path = db_path or default_db_path(repo_r)
+    if auto_refresh or not db_path.exists():
+        index_repo(repo_r, db_path)
     conn = open_db(db_path)
 
     visited: set[str] = {symbol}

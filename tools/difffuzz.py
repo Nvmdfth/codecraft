@@ -186,26 +186,34 @@ def _equal(a: Any, b: Any) -> bool:
     return a == b
 
 
+def _bind_args(x: Any, args_template: list[Any] | None) -> list[Any]:
+    if not args_template:
+        return [x]
+    return [x if slot is None else slot for slot in args_template]
+
+
 def fuzz_callable(
-    fn: Callable[[Any], Any],
+    fn: Callable[..., Any],
     kind: str,
     mode: str = "no-crash",
-    ref_fn: Callable[[Any], Any] | None = None,
-    dec_fn: Callable[[Any], Any] | None = None,
+    ref_fn: Callable[..., Any] | None = None,
+    dec_fn: Callable[..., Any] | None = None,
     count: int = 120,
     seed: int = 42,
+    args_template: list[Any] | None = None,
 ) -> dict:
     t0 = time.monotonic()
     inputs = generate_inputs(kind, count=count, seed=seed)
 
     def check_one(x: Any) -> str | None:
+        call_args = _bind_args(x, args_template)
         try:
-            res = fn(x)
+            res = fn(*call_args)
         except Exception as exc:
             return f"crash: {type(exc).__name__}: {exc}"
         if mode == "idempotent":
             try:
-                res2 = fn(res)
+                res2 = fn(*_bind_args(res, args_template))
             except Exception as exc:
                 return f"idempotent-crash: {type(exc).__name__}: {exc}"
             if not _equal(res, res2):
@@ -219,7 +227,7 @@ def fuzz_callable(
                 return f"roundtrip mismatch: dec(enc(x))={back!r} != x={x!r}"
         elif mode == "differential" and ref_fn is not None:
             try:
-                ref_res = ref_fn(x)
+                ref_res = ref_fn(*call_args)
             except Exception as exc:
                 return f"ref-crash: {type(exc).__name__}: {exc}"
             if not _equal(res, ref_res):
@@ -303,18 +311,23 @@ const fn = await loadFn(req.target);
 const refFn = await loadFn(req.ref);
 const decFn = await loadFn(req.dec);
 
+const bindArgs = (val) => {
+  if (!req.argsTemplate || !req.argsTemplate.length) return [val];
+  return req.argsTemplate.map((slot) => (slot === null ? val : decodeVal(slot)));
+};
+
 const checkOne = (raw) => {
   const x = decodeVal(raw);
   const clone = Array.isArray(x) ? [...x] : (x && typeof x === "object" ? structuredClone(x) : x);
   let res;
   try {
-    res = fn(clone);
+    res = fn(...bindArgs(clone));
   } catch (e) {
     return `crash: ${e?.name || "Error"}: ${e?.message || String(e)}`;
   }
   if (req.mode === "idempotent") {
     let res2;
-    try { res2 = fn(res); } catch (e) { return `idempotent-crash: ${e?.message || e}`; }
+    try { res2 = fn(...bindArgs(res)); } catch (e) { return `idempotent-crash: ${e?.message || e}`; }
     if (!deepEq(res, res2)) return `not idempotent: f(x)=${JSON.stringify(res)} != f(f(x))=${JSON.stringify(res2)}`;
   } else if (req.mode === "roundtrip" && decFn) {
     let back;
@@ -322,7 +335,7 @@ const checkOne = (raw) => {
     if (!deepEq(back, x)) return `roundtrip mismatch: dec(enc(x))=${JSON.stringify(back)} != x=${JSON.stringify(x)}`;
   } else if (req.mode === "differential" && refFn) {
     let refRes;
-    try { refRes = refFn(Array.isArray(x) ? [...x] : x); } catch (e) { return `ref-crash: ${e?.message || e}`; }
+    try { refRes = refFn(...bindArgs(Array.isArray(x) ? [...x] : x)); } catch (e) { return `ref-crash: ${e?.message || e}`; }
     if (!deepEq(res, refRes)) return `differential mismatch: fn(x)=${JSON.stringify(res)} != ref(x)=${JSON.stringify(refRes)}`;
   }
   return null;
@@ -410,6 +423,7 @@ def fuzz_js_target(
     dec: str | None = None,
     count: int = 120,
     seed: int = 42,
+    args_template: list[Any] | None = None,
 ) -> dict:
     file_part = target.rsplit(":", 1)[0]
     ext = Path(file_part).suffix.lower()
@@ -428,6 +442,7 @@ def fuzz_js_target(
         "kind": kind,
         "mode": mode,
         "inputs": inputs,
+        "argsTemplate": [_encode_js_val(a) for a in args_template] if args_template else None,
     }
     proc = subprocess.run(cmd, input=json.dumps(payload), capture_output=True, text=True, timeout=15)
     if proc.returncode != 0:
@@ -443,15 +458,20 @@ def fuzz_target(
     dec: str | None = None,
     count: int = 120,
     seed: int = 42,
+    args_template: list[Any] | None = None,
 ) -> dict:
     """Unified entrypoint supporting Python (.py:fn) and JS/TS (.js/.mjs/.ts/.tsx:fn) callables."""
     file_part = target.rsplit(":", 1)[0]
     if Path(file_part).suffix.lower() in (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"):
-        return fuzz_js_target(target, kind=kind, mode=mode, ref=ref, dec=dec, count=count, seed=seed)
+        return fuzz_js_target(
+            target, kind=kind, mode=mode, ref=ref, dec=dec, count=count, seed=seed, args_template=args_template
+        )
     fn = _load_callable(target)
     ref_fn = _load_callable(ref) if ref else None
     dec_fn = _load_callable(dec) if dec else None
-    return fuzz_callable(fn, kind, mode, ref_fn=ref_fn, dec_fn=dec_fn, count=count, seed=seed)
+    return fuzz_callable(
+        fn, kind, mode, ref_fn=ref_fn, dec_fn=dec_fn, count=count, seed=seed, args_template=args_template
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -461,11 +481,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=["no-crash", "idempotent", "roundtrip", "differential"], default="no-crash")
     parser.add_argument("--ref", default=None, help="Reference callable path/to/mod:ref_func")
     parser.add_argument("--dec", default=None, help="Decoder callable for roundtrip mode")
+    parser.add_argument("--args", dest="args_json", default=None, help="JSON arg template using null for fuzz slot, e.g. '[null, 10]'")
     parser.add_argument("--count", type=int, default=120)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
 
-    res = fuzz_target(args.target, args.kind, args.mode, ref=args.ref, dec=args.dec, count=args.count, seed=args.seed)
+    args_template = json.loads(args.args_json) if args.args_json else None
+    res = fuzz_target(
+        args.target,
+        args.kind,
+        args.mode,
+        ref=args.ref,
+        dec=args.dec,
+        count=args.count,
+        seed=args.seed,
+        args_template=args_template,
+    )
     print(json.dumps(res, indent=2))
     return 0 if res["passed"] else 1
 

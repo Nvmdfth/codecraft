@@ -125,7 +125,7 @@ def select_tests(repo: Path, ref: str | None = None, depth: int = 3, db_path: Pa
     conn.close()
 
     for sym in sorted(touched_symbols):
-        imp = symindex.impact_radius(repo, sym, depth=depth, db_path=db_path)
+        imp = symindex.impact_radius(repo, sym, depth=depth, db_path=db_path, auto_refresh=False)
         for tf in imp["test_files"]:
             selected_tests.add(tf)
             reasons.setdefault(tf, []).append(f"impact:{sym}")

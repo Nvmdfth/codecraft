@@ -23,6 +23,8 @@ JS_DEBUGGER_RE = re.compile(r"\bdebugger\b\s*;?")
 JS_NAN_EQ_RE = re.compile(r"(?:===?|!==?)\s*NaN\b|\bNaN\s*(?:===?|!==?)")
 JS_TYPEOF_RE = re.compile(r"""typeof\s+[^=!]+?\s*(?:===?|!==?)\s*['"]([A-Za-z]+)['"]""")
 JS_EMPTY_CATCH_RE = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
+JS_WEBGL_RE = re.compile(r"\bnew\s+(?:THREE\.)?WebGLRenderer\s*\(")
+HTML_ASSET_RE = re.compile(r"""<(?:script[^>]+src|link[^>]+href)\s*=\s*['"]([^'"]+)['"]""", re.IGNORECASE)
 
 
 @dataclass
@@ -111,6 +113,7 @@ def audit_js_ts(path: Path, source: str) -> list[Finding]:
     raw_lines = source.splitlines()
     clean_lines = skeleton._strip_comments_preserve_lines(source)
 
+    has_try = any(re.search(r"\btry\s*\{", cl) for cl in clean_lines)
     for idx, clean in enumerate(clean_lines):
         lineno = idx + 1
         raw = raw_lines[idx]
@@ -120,6 +123,8 @@ def audit_js_ts(path: Path, source: str) -> list[Finding]:
             findings.append(Finding(fname, lineno, "JS003", "error", "Direct comparison with NaN is always false/true; use Number.isNaN()"))
         if JS_EMPTY_CATCH_RE.search(clean):
             findings.append(Finding(fname, lineno, "JS004", "warning", "Empty catch block silently swallows errors"))
+        if not has_try and JS_WEBGL_RE.search(clean):
+            findings.append(Finding(fname, lineno, "JS005", "warning", "Unguarded WebGLRenderer without try/catch fallback crashes on no-GPU/WebView"))
         for m in JS_TYPEOF_RE.finditer(raw):
             # Ignore if line is a comment in clean
             if "typeof" in clean and m.group(1) not in VALID_TYPEOF:
@@ -127,9 +132,42 @@ def audit_js_ts(path: Path, source: str) -> list[Finding]:
     return findings
 
 
+def audit_html(path: Path, source: str) -> list[Finding]:
+    findings: list[Finding] = []
+    fname = str(path)
+    low = source.lower()
+    if "<html" in low or "<head" in low:
+        if 'name="viewport"' not in low and "name='viewport'" not in low:
+            findings.append(Finding(fname, 1, "WEB002", "warning", "Missing <meta name=\"viewport\"> tag for mobile layouts"))
+        if 'rel="icon"' not in low and "rel='icon'" not in low and 'rel="shortcut icon"' not in low:
+            findings.append(Finding(fname, 1, "WEB003", "warning", "Missing <link rel=\"icon\"> (browsers trigger 404 on /favicon.ico)"))
+
+    for idx, line in enumerate(source.splitlines(), start=1):
+        for m in HTML_ASSET_RE.finditer(line):
+            ref = m.group(1).strip()
+            if ref.startswith(("http://", "https://", "//", "data:", "#", "/")):
+                continue
+            ref_clean = ref.split("?", 1)[0].split("#", 1)[0]
+            if ref_clean and not (path.parent / ref_clean).exists():
+                findings.append(Finding(fname, idx, "WEB001", "error", f"Broken local asset reference: {ref!r}"))
+    return findings
+
+
+def _collect_html_files(target: Path) -> list[Path]:
+    if target.is_file():
+        return [target] if target.suffix.lower() in (".html", ".htm") else []
+    out: list[Path] = []
+    for p in sorted(target.rglob("*.html")):
+        if any(part in skeleton.SKIP_DIRS or part.startswith(".") for part in p.relative_to(target).parts[:-1]):
+            continue
+        out.append(p)
+    return out
+
+
 def audit_target(target: Path, max_files: int = 200) -> dict:
     t0 = time.monotonic()
     files = skeleton.collect_paths(target)[:max_files]
+    html_files = _collect_html_files(target)[: max(1, max_files // 4)]
     all_findings: list[Finding] = []
     checked = 0
     for p in files:
@@ -145,6 +183,14 @@ def audit_target(target: Path, max_files: int = 200) -> dict:
             all_findings.extend(audit_python(p, src))
         else:
             all_findings.extend(audit_js_ts(p, src))
+
+    for hp in html_files:
+        try:
+            src = hp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        checked += 1
+        all_findings.extend(audit_html(hp, src))
 
     return {
         "target": str(target),
