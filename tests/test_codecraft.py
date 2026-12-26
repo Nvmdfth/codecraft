@@ -40,6 +40,31 @@ class CodeCraftTests(unittest.TestCase):
             self.assertIsNotNone(sk_ts)
             self.assertEqual([s.name for s in sk_ts.symbols], ["make"])
 
+    def test_skeleton_redos_regression_and_routes_tests(self):
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 48-space indented JS/TS lines previously triggered O(2^N) ReDoS in method_re
+            deep = "class Big {\n" + "\n".join(" " * 48 + f"const x{i} = foo(bar, baz);" for i in range(80)) + "\n}\n"
+            p_deep = Path(tmp) / "deep.ts"
+            p_deep.write_text(deep)
+            t0 = time.monotonic()
+            sk = skeleton.extract_file(p_deep)
+            dt_ms = (time.monotonic() - t0) * 1000
+            self.assertIsNotNone(sk)
+            self.assertLess(dt_ms, 100.0, f"Potential ReDoS regression: {dt_ms:.1f}ms")
+
+            # Express routes & describe/test blocks
+            p_rt = Path(tmp) / "routes.js"
+            p_rt.write_text(
+                "router.get('/health', (req, res) => { return res.json({ok: true}); });\n"
+                "describe('suite', () => { test('works', () => {}); });\n"
+            )
+            sk_rt = skeleton.extract_file(p_rt)
+            names = [s.name for s in sk_rt.symbols]
+            self.assertIn("get:/health", names)
+            self.assertIn("suite", names)
+
     def test_symindex_and_ctxpack(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "r"

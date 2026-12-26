@@ -17,6 +17,19 @@ codecraft/
 └── tests/              # Automated unit, hook, and MCP conformance tests
 ```
 
+## Verification & Mandatory E2E Promotion Gates
+Every addition to CodeCraft must pass all four gates:
+```bash
+cd /home/pi/Projects/codecraft
+# 1. Unit, hook, ReDoS, and MCP stdio conformance tests
+python3 -m unittest discover -s tests -v
+# 2. Stress gate (ReDoS, minified skip, index speed, >75% token cut; pass --repos /path/to/repo for real repos)
+python3 tests/stress_check.py
+# 3. A/B benchmark offline staging & grader verification
+python3 tests/ab_eval.py --dry-run
+# 4. Live agent A/B benefit gate (requires API access; proves additions help real agy runs)
+python3 tests/ab_eval.py --live
+```
 ## Installation
 - **Antigravity CLI (global)**:
   ```bash

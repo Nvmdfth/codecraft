@@ -20,6 +20,10 @@ if str(_HERE) not in sys.path:
 from skeleton import collect_paths, extract_file  # noqa: E402
 
 IDENT_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b")
+STOP_REF_SYMBOLS = {
+    "self", "this", "true", "false", "null", "none", "return",
+    "import", "export", "const", "class", "async", "await", "default",
+}
 
 
 def default_db_path(repo: Path) -> Path:
@@ -80,14 +84,51 @@ def _rebuild_fts(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")
 
 
-def _find_enclosing(file_syms: list[tuple[str, int, int]], line: int) -> str:
-    best_name = ""
-    best_span = 10**9
-    for name, s, e in file_syms:
-        if s <= line <= e and (e - s) < best_span:
-            best_name = name
-            best_span = e - s
-    return best_name
+def _scan_file_refs(
+    rp: str,
+    full_p: Path,
+    spans: list[tuple[str, int, int]],
+    known_syms: set[str],
+    def_lines: set[tuple[str, str, int]],
+) -> list[tuple[str, str, int, str, str]]:
+    """Fast O(N) single-pass ref scanner deduplicated by (symbol, caller) per file."""
+    try:
+        if full_p.stat().st_size > 512_000:
+            return []
+        lines = full_p.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+
+    # spans are sorted by start line; maintain active enclosing symbols in O(1) amortized
+    spans_sorted = sorted(spans, key=lambda x: (x[1], -(x[2] - x[1])))
+    span_idx = 0
+    n_spans = len(spans_sorted)
+    active: list[tuple[str, int, int]] = []
+    seen_sym_caller: set[tuple[str, str]] = set()
+    rows: list[tuple[str, str, int, str, str]] = []
+
+    for idx, text in enumerate(lines, start=1):
+        while span_idx < n_spans and spans_sorted[span_idx][1] <= idx:
+            active.append(spans_sorted[span_idx])
+            span_idx += 1
+        if active:
+            active = [sp for sp in active if sp[2] >= idx]
+        s_line = text.strip()
+        if not s_line or s_line.startswith(("#", "//", "/*", "*")):
+            continue
+        # Narrowest active enclosing symbol
+        caller = ""
+        if active:
+            caller = min(active, key=lambda sp: sp[2] - sp[1])[0]
+
+        for m in IDENT_RE.finditer(text):
+            tok = m.group(0)
+            if tok in known_syms and (rp, tok, idx) not in def_lines:
+                pair = (tok, caller)
+                if pair not in seen_sym_caller:
+                    seen_sym_caller.add(pair)
+                    rows.append((tok, rp, idx, caller, s_line[:110]))
+    return rows
 
 
 def index_repo(repo: Path, db_path: Path | None = None) -> dict:
@@ -143,41 +184,37 @@ def index_repo(repo: Path, db_path: Path | None = None) -> dict:
         known_syms = {
             r["name"]
             for r in conn.execute("SELECT DISTINCT name FROM symbols WHERE length(name) >= 3")
+            if r["name"].lower() not in STOP_REF_SYMBOLS
         }
-        # Only re-scan changed files if symbol set didn't grow; for simplicity & exactness,
-        # scan changed files when few files exist or all files if new symbols appeared
-        targets_for_refs = list(current_rel_map.keys()) if indexed > 0 else []
+        # Only re-scan changed files on incremental updates; scan all on initial cold index
+        targets_for_refs = list(current_rel_map.keys()) if not existing else changed_files
         if targets_for_refs:
-            conn.execute("DELETE FROM refs")
+            bulk_cold = not existing
+            if bulk_cold:
+                conn.execute("DROP INDEX IF EXISTS idx_refs_sym")
+                conn.execute("DROP INDEX IF EXISTS idx_refs_file")
+                conn.execute("DELETE FROM refs")
+            else:
+                conn.executemany("DELETE FROM refs WHERE rel_path = ?", [(rp,) for rp in targets_for_refs])
+
             sym_spans: dict[str, list[tuple[str, int, int]]] = {}
             def_lines: set[tuple[str, str, int]] = set()
-            for r in conn.execute("SELECT rel_path, name, line, end_line FROM symbols"):
+            for r in conn.execute("SELECT rel_path, name, line, end_line FROM symbols ORDER BY line"):
                 sym_spans.setdefault(r["rel_path"], []).append((r["name"], r["line"], r["end_line"]))
                 def_lines.add((r["rel_path"], r["name"], r["line"]))
 
             ref_rows: list[tuple[str, str, int, str, str]] = []
             for rp in targets_for_refs:
-                full_p = current_rel_map[rp]
-                try:
-                    lines = full_p.read_text(encoding="utf-8", errors="replace").splitlines()
-                except OSError:
-                    continue
-                spans = sym_spans.get(rp, [])
-                for idx, text in enumerate(lines, start=1):
-                    s_line = text.strip()
-                    if not s_line or s_line.startswith(("#", "//", "/*", "*")):
-                        continue
-                    seen_in_line: set[str] = set()
-                    for m in IDENT_RE.finditer(text):
-                        tok = m.group(0)
-                        if tok in known_syms and tok not in seen_in_line and (rp, tok, idx) not in def_lines:
-                            seen_in_line.add(tok)
-                            caller = _find_enclosing(spans, idx)
-                            ref_rows.append((tok, rp, idx, caller, s_line[:110]))
+                ref_rows.extend(
+                    _scan_file_refs(rp, current_rel_map[rp], sym_spans.get(rp, []), known_syms, def_lines)
+                )
             conn.executemany(
                 "INSERT INTO refs(symbol_name, rel_path, line, caller, snippet) VALUES(?,?,?,?,?)",
                 ref_rows,
             )
+            if bulk_cold:
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_refs_sym ON refs(symbol_name)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_refs_file ON refs(rel_path)")
         _rebuild_fts(conn)
         conn.commit()
 

@@ -8,6 +8,7 @@ import ast
 import json
 import os
 import re
+import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -195,62 +196,46 @@ def extract_python(source: str, path: str) -> FileSkeleton:
     return skel
 
 
+_COMMENT_STR_RE = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`"
+)
+_NON_NEWLINE_RE = re.compile(r"[^\n]")
+
+
 def _strip_comments_preserve_lines(source: str) -> list[str]:
-    """Strip /* */ and // comments and string contents while preserving line numbers & braces."""
-    out: list[str] = []
-    i, n = 0, len(source)
-    in_block = False
-    in_line = False
-    quote = ""
-    while i < n:
-        ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-        if in_block:
-            if ch == "*" and nxt == "/":
-                in_block = False
-                out.append("  ")
-                i += 2
-            else:
-                out.append("\n" if ch == "\n" else " ")
-                i += 1
-        elif in_line:
-            if ch == "\n":
-                in_line = False
-                out.append("\n")
-            else:
-                out.append(" ")
-            i += 1
-        elif quote:
-            if ch == "\\" and i + 1 < n:
-                out.append("  ")
-                i += 2
-            elif ch == quote:
-                quote = ""
-                out.append(ch)
-                i += 1
-            else:
-                out.append("\n" if ch == "\n" else " ")
-                i += 1
-        else:
-            if ch == "/" and nxt == "*":
-                in_block = True
-                out.append("  ")
-                i += 2
-            elif ch == "/" and nxt == "/":
-                in_line = True
-                out.append("  ")
-                i += 2
-            elif ch in ('"', "'", "`"):
-                quote = ch
-                out.append(ch)
-                i += 1
-            else:
-                out.append(ch)
-                i += 1
-    return "".join(out).splitlines()
+    """Strip /* */, // comments and string contents in C-speed regex while preserving line numbers."""
+    cleaned = _COMMENT_STR_RE.sub(
+        lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)) if "\n" in m.group(0) else " ",
+        source,
+    )
+    return cleaned.splitlines()
 
 
-def _find_brace_end(clean_lines: list[str], start_idx: int) -> int:
+def _build_brace_end_map(clean_lines: list[str]) -> dict[int, int]:
+    """Single O(N) pass mapping each line index containing an opening '{' to its matching closing 1-based line."""
+    stack: list[int] = []
+    end_map: dict[int, int] = {}
+    for idx, line in enumerate(clean_lines):
+        if "{" not in line and "}" not in line:
+            continue
+        for ch in line:
+            if ch == "{":
+                stack.append(idx)
+            elif ch == "}":
+                if stack:
+                    open_idx = stack.pop()
+                    if open_idx not in end_map:
+                        end_map[open_idx] = idx + 1
+    return end_map
+
+
+def _find_brace_end(clean_lines: list[str], start_idx: int, end_map: dict[int, int] | None = None) -> int:
+    if end_map is not None:
+        if start_idx in end_map:
+            return end_map[start_idx]
+        if start_idx + 1 < len(clean_lines) and (start_idx + 1) in end_map:
+            return end_map[start_idx + 1]
+        return start_idx + 1
     depth = 0
     seen_open = False
     for idx in range(start_idx, len(clean_lines)):
@@ -281,9 +266,11 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
             ("type", re.compile(r"^\s*(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*[=<]")),
             ("enum", re.compile(r"^\s*(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][\w$]*)")),
             ("function", re.compile(r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(")),
-            ("function", re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*(?:async\s+)?(?:<[^>]+>\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=>")),
+            ("function", re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]{1,80})?=\s*(?:async\s+)?(?:<[^>\n]{1,80}>\s*)?(?:\([^)\n]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=\n]{1,80})?=>")),
+            ("route", re.compile(r"^\s*(?:router|app)\.(get|post|put|patch|delete|use)\s*\(")),
+            ("test", re.compile(r"^\s*(?:describe|test|it)\s*\(")),
         ]
-        method_re = re.compile(r"^\s+(?:public|private|protected|static|readonly|async|\s)*([A-Za-z_$][\w$]*)\s*\([^;]*\)\s*(?::\s*[^={]+)?\{")
+        method_re = re.compile(r"^\s+(?:(?:public|private|protected|static|readonly|async)\s+)*([A-Za-z_$][\w$]*)\s*\([^;\n]*\)\s*(?::\s*[^={\n]{1,80})?\{")
         method_skip = {"if", "for", "while", "switch", "catch", "return", "new"}
     elif lang in ("c", "cpp"):
         imp_re = re.compile(r"^\s*#\s*include\s+[<\"][^>\"]+[>\"]")
@@ -295,8 +282,8 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
             (
                 "function",
                 re.compile(
-                    r"^(?:static\s+|inline\s+|extern\s+|const\s+|unsigned\s+|signed\s+|struct\s+|enum\s+|virtual\s+)*"
-                    r"[A-Za-z_][\w:<>\*\s]+?\s+\*?([A-Za-z_][\w:]*)\s*\([^;]*\)\s*(?:const\s*)?\{?\s*$"
+                    r"^(?:(?:static|inline|extern|const|unsigned|signed|struct|enum|virtual)\s+)*"
+                    r"[A-Za-z_][\w:<>]*(?:\s*\*+|\s+\*?)([A-Za-z_][\w:]*)\s*\([^;\n]*\)\s*(?:const\s*)?\{?\s*$"
                 ),
             ),
         ]
@@ -330,6 +317,7 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
 
     brace_depth = 0
     class_stack: list[tuple[str, int]] = []
+    end_map = _build_brace_end_map(clean_lines)
 
     for idx, clean in enumerate(clean_lines):
         raw = raw_lines[idx]
@@ -347,7 +335,12 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
                 m = pat.match(clean if lang not in ("c", "cpp") or kind != "macro" else raw)
                 if not m:
                     continue
-                name = m.group(1).strip()
+                name = m.group(1).strip() if m.lastindex else kind
+                if kind in ("route", "test"):
+                    # Pull concise label from raw line (first quoted string)
+                    qm = re.search(r"""['"`]([^'"`]{1,48})['"`]""", raw)
+                    label = qm.group(1) if qm else name
+                    name = f"{name}:{label}" if kind == "route" else label
                 if name in method_skip:
                     continue
                 if lang in ("c", "cpp") and kind == "function":
@@ -357,7 +350,7 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
                         look = clean + " " + clean_lines[idx + 1]
                     if "{" not in look:
                         continue
-                end_line = _find_brace_end(clean_lines, idx) if ("{" in clean or (idx + 1 < len(clean_lines) and clean_lines[idx + 1].lstrip().startswith("{"))) else lineno
+                end_line = _find_brace_end(clean_lines, idx, end_map) if ("{" in clean or (idx + 1 < len(clean_lines) and clean_lines[idx + 1].lstrip().startswith("{"))) else lineno
                 sig = raw.strip().rstrip("{").strip()
                 if len(sig) > 120:
                     sig = sig[:117] + "..."
@@ -373,7 +366,7 @@ def extract_brace_language(source: str, path: str, lang: str) -> FileSkeleton:
                 mm = method_re.match(clean)
                 if mm and mm.group(1) not in method_skip:
                     name = mm.group(1)
-                    end_line = _find_brace_end(clean_lines, idx)
+                    end_line = _find_brace_end(clean_lines, idx, end_map)
                     sig = raw.strip().rstrip("{").strip()[:120]
                     skel.symbols.append(
                         Symbol(kind="method", name=name, signature=sig, line=lineno, end_line=end_line, parent=class_stack[-1][0])
@@ -397,11 +390,19 @@ def _extract_regex_fallback(source: str, path: str, lang: str) -> FileSkeleton:
     return skel
 
 
+MAX_SOURCE_BYTES = 1_000_000  # Skip giant generated/minified bundles >1MB
+
+
 def extract_file(path: Path) -> FileSkeleton | None:
     lang = EXT_LANG.get(path.suffix.lower())
     if not lang:
         return None
+    if path.name.endswith((".min.js", ".bundle.js")):
+        return None
     try:
+        st = path.stat()
+        if st.st_size > MAX_SOURCE_BYTES:
+            return None
         source = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
@@ -426,6 +427,27 @@ def format_compact(skel: FileSkeleton, include_imports: bool = True, max_imports
 def collect_paths(target: Path) -> list[Path]:
     if target.is_file():
         return [target]
+    if (target / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+                cwd=target,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+            )
+            if proc.returncode == 0:
+                out: list[Path] = []
+                for rel in sorted(proc.stdout.splitlines()):
+                    parts = Path(rel).parts
+                    if any(part in SKIP_DIRS or part.startswith(".") for part in parts[:-1]):
+                        continue
+                    p = target / rel
+                    if p.suffix.lower() in EXT_LANG and p.is_file():
+                        out.append(p)
+                return out
+        except Exception:
+            pass
     files: list[Path] = []
     for root, dirs, filenames in os.walk(target):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
