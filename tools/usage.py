@@ -96,7 +96,10 @@ def summarize(brain: Path, since: str) -> dict:
             if kind == "USER_INPUT":
                 close_gate(False)
                 pending = []
-            elif kind == "SYSTEM_MESSAGE" and "Stop hook blocked termination: You edited" in content:
+            elif kind == "SYSTEM_MESSAGE" and (
+                "Stop hook blocked termination: You edited" in content
+                or "Stop hook blocked termination: CodeCraft cross-file wiring" in content
+            ):
                 close_gate(False)
                 gate["fired"] += 1
                 gate_open = True
@@ -106,19 +109,26 @@ def summarize(brain: Path, since: str) -> dict:
                 if name in stop_gate.EDIT_TOOLS:
                     total["post_edit_failures"] += "CodeCraft post-edit check FAILED" in content
                     total["post_edit_notes"] += "CodeCraft note:" in content
-                elif name == "call_mcp_tool" and str(args.get("ToolName", "")).startswith("codecraft_"):
+                elif name == "call_mcp_tool" and str(args.get("ToolName", "")).strip('"').startswith("codecraft_"):
                     total["tool_errors"] += "Tool error (" in content
 
             for call in step.get("tool_calls") or []:
                 name, args = call.get("name"), call.get("args") or {}
                 pending.append((name, args))
                 if name in stop_gate.EDIT_TOOLS:
-                    target = str(args.get("TargetFile") or args.get("path") or args.get("Path") or "")
+                    target = str(args.get("TargetFile") or args.get("path") or args.get("Path") or "").strip('"')
                     edited |= bool(stop_gate.CODE_RE.search(target)) and "/.gemini/" not in target
-                elif name == "call_mcp_tool" and str(args.get("ToolName", "")).startswith("codecraft_"):
-                    inner = args.get("Arguments") if isinstance(args.get("Arguments"), dict) else {}
+                elif name == "call_mcp_tool" and str(args.get("ToolName", "")).strip('"').startswith("codecraft_"):
+                    tool_name = str(args.get("ToolName", "")).strip('"')
+                    inner = args.get("Arguments")
+                    if isinstance(inner, str):
+                        try:
+                            inner = json.loads(inner)
+                        except ValueError:
+                            inner = {}
+                    inner = inner if isinstance(inner, dict) else {}
                     action = inner.get("action")
-                    mcp[args["ToolName"] + (f":{action}" if action else "")] += 1
+                    mcp[tool_name + (f":{action}" if action else "")] += 1
                     chose = True
                     if stop_gate._mcp_runs_code(args):
                         close_gate(True)

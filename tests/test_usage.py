@@ -93,6 +93,22 @@ class UsageTests(unittest.TestCase):
         r = usage.summarize(self.brain([user(), mcp("codecraft_skeleton")]), since="2026-12-28T00:00:00Z")
         self.assertEqual(r.get("sessions"), 0, r)
 
+    def test_quoted_transcript_args_and_wiring_stop_gate(self):
+        wiring_gate = "<SYSTEM_MESSAGE>\nStop hook blocked termination: CodeCraft cross-file wiring check found issue(s)"
+        steps = [
+            user(),
+            call("edit_file", Path='"/w/game.test.mjs"'),
+            result("Made 1 replacement"),
+            call("call_mcp_tool", ServerName='"codecraft_codecraft"', ToolName='"codecraft_verify"', Arguments='{"action":"difffuzz"}'),
+            result("ok"),
+            system(wiring_gate),
+            call("run_command", CommandLine="codecraft smoke /w"),
+        ]
+        r = usage.summarize(self.brain(steps), since="2026-12-26T00:00:00Z")
+        self.assertEqual(r["sessions_editing_code"], 1)
+        self.assertEqual(r["mcp_calls"], {"codecraft_verify:difffuzz": 1})
+        self.assertEqual(r["stop_gate"], {"fired": 1, "then_ran_a_check": 1, "then_ran_nothing": 0})
+
     def test_cli_subcommand_runs(self):
         res = subprocess.run([sys.executable, str(ROOT / "bin/codecraft"), "usage", "--brain", str(self.brain()), "--json"],
                              capture_output=True, text=True)
