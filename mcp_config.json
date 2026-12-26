@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "codecraft": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec python3 \"${PLUGIN_ROOT:-.}/tools/mcp_server.py\""
+      ]
+    }
+  }
+}

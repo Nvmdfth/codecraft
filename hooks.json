@@ -1,0 +1,25 @@
+{
+  "codecraft-session-memory": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./tools/memory.py --session-start-hook",
+        "timeout": 5
+      }
+    ]
+  },
+  "codecraft-post-edit-verify": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./tools/post_edit_check.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

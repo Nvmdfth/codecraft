@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""CodeCraft PostToolUse verification hook: sub-second syntax & validity guard after edits."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+
+def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
+    """Return (ok, checker_name, error_message)."""
+    if not path.is_file():
+        return True, "skip", ""
+    ext = path.suffix.lower()
+
+    if ext == ".py":
+        try:
+            src = path.read_text(encoding="utf-8", errors="replace")
+            ast.parse(src, filename=str(path))
+            return True, "py-ast", ""
+        except SyntaxError as exc:
+            line = exc.lineno or 0
+            col = exc.offset or 0
+            return False, "py-ast", f"{path.name}:{line}:{col}: {exc.msg}"
+
+    if ext == ".json":
+        try:
+            json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            return True, "json", ""
+        except json.JSONDecodeError as exc:
+            return False, "json", f"{path.name}:{exc.lineno}:{exc.colno}: {exc.msg}"
+
+    if ext == ".toml":
+        try:
+            tomllib.loads(path.read_text(encoding="utf-8", errors="replace"))
+            return True, "toml", ""
+        except tomllib.TOMLDecodeError as exc:
+            return False, "toml", f"{path.name}: {exc}"
+
+    if ext in (".sh", ".bash") and shutil.which("bash"):
+        return _run_cmd(["bash", "-n", str(path)], "bash-n", timeout)
+
+    if ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
+        src = path.read_text(encoding="utf-8", errors="replace")
+        is_esm = ext == ".mjs" or (
+            ext == ".js" and any(ln.lstrip().startswith(("import ", "export ")) for ln in src.splitlines())
+        )
+        mode = "module" if is_esm else "commonjs"
+        return _run_cmd(["node", f"--input-type={mode}", "--check"], f"node-{mode}", timeout, stdin_text=src)
+
+    if ext == ".c" and shutil.which("gcc"):
+        return _run_cmd(["gcc", "-fsyntax-only", "-x", "c", str(path)], "gcc-syntax", timeout)
+
+    return True, "unsupported", ""
+
+
+def _run_cmd(cmd: list[str], name: str, timeout: float, stdin_text: str | None = None) -> tuple[bool, str, str]:
+    try:
+        proc = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return True, f"{name}-timeout", ""
+    if proc.returncode == 0:
+        return True, name, ""
+    err = (proc.stderr or proc.stdout or "").strip()
+    lines = err.splitlines()[:8]
+    return False, name, "\n".join(lines)
+
+
+def handle_hook_payload(payload: dict) -> dict:
+    """Process an Antigravity PostToolUse hook payload; return strict camelCase protojson."""
+    if payload.get("error"):
+        return {}
+    tc = payload.get("toolCall") or {}
+    args = tc.get("args") or {}
+    raw_path = args.get("Path") or args.get("path") or args.get("TargetFile") or ""
+    if not raw_path:
+        return {}
+
+    p = Path(raw_path)
+    if not p.is_absolute() and payload.get("cwd"):
+        p = Path(payload["cwd"]) / p
+
+    ok, checker, err = check_file(p)
+    if ok:
+        return {}
+    return {
+        "overwriteResult": (
+            f"Edit applied to {p}, BUT CodeCraft post-edit check FAILED ({checker}):\n"
+            f"{err}\nFix this error before proceeding."
+        )
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CodeCraft post-edit syntax verifier / PostToolUse hook")
+    parser.add_argument("--check", default=None, help="Directly check a file instead of reading hook stdin")
+    args = parser.parse_args(argv)
+
+    if args.check:
+        ok, checker, err = check_file(Path(args.check))
+        print(json.dumps({"ok": ok, "checker": checker, "error": err}))
+        return 0 if ok else 1
+
+    raw = sys.stdin.read().strip()
+    if not raw:
+        print("{}")
+        return 0
+    try:
+        payload = json.loads(raw)
+        result = handle_hook_payload(payload)
+    except Exception:
+        result = {}
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
