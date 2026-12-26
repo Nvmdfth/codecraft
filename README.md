@@ -46,4 +46,4 @@ agy plugin install /home/pi/Projects/codecraft
   - `prove -- <cmd>`: changed tests must fail without your source changes and pass with them. Judges the run as a whole, not each fix.
   - `repro record -- <cmd>` / `repro check`: the original failure must be gone.
   - `baseline record -- <cmd>` / `baseline check`: tells new test failures from old ones.
-- **CLI only:** `bisect`, `audit`, `receipt` (activity counts, or `--bench <repo>`), `stats`.
+- **CLI only:** `usage` (what agy did with the plugin, from its transcripts; `--since 2026-12-27`), `bisect`, `audit`, `receipt` (activity counts, or `--bench <repo>`), `stats`.
