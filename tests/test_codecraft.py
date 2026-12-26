@@ -14,13 +14,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
+import anchor_check  # noqa: E402
+import bisect_auto  # noqa: E402
+import context_guard  # noqa: E402
 import ctxpack  # noqa: E402
 import difffuzz  # noqa: E402
 import env_probe  # noqa: E402
 import memory  # noqa: E402
 import post_edit_check  # noqa: E402
+import quick_audit  # noqa: E402
 import skeleton  # noqa: E402
 import symindex  # noqa: E402
+import telemetry  # noqa: E402
+import testselect  # noqa: E402
 import triage  # noqa: E402
 
 
@@ -140,6 +146,61 @@ class CodeCraftTests(unittest.TestCase):
         self.assertIn("python3", info["present"])
         self.assertGreaterEqual(info["cpus"], 1)
 
+    def test_quick_audit_and_anchors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "bug.py"
+            p.write_text("def f(x=[]):\n    return x\n    y = 1\n")
+            aud = quick_audit.audit_target(p)
+            rules = {f["rule"] for f in aud["findings"]}
+            self.assertIn("PY001", rules)
+            self.assertIn("PY004", rules)
+
+            anc = anchor_check.verify_anchors([{"path": str(p), "target": "def f(x=[]):\n    return x"}])
+            self.assertTrue(anc["all_ok"])
+
+    def test_context_guard_and_telemetry(self):
+        out = context_guard.handle_hook_payload(
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git log"}}}
+        )
+        self.assertEqual(out["decision"], "allow")
+        self.assertEqual(out["overwrite"]["CommandLine"], "git log -n 25")
+
+        safe = context_guard.handle_hook_payload(
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git log -n 5 | cat"}}}
+        )
+        self.assertNotIn("overwrite", safe)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lp = Path(tmp) / "u.jsonl"
+            telemetry.record_event("mcp", "codecraft_skeleton", 5.0, ok=True, tokens_saved=1000, log_path=lp)
+            st = telemetry.summarize_stats(lp)
+            self.assertEqual(st["events"], 1)
+            self.assertEqual(st["tokens_saved_est"], 1000)
+
+    def test_testselect_and_bisect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "r"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, stdout=subprocess.DEVNULL, check=True)
+            subprocess.run(["git", "config", "user.email", "t@t.local"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+            (repo / "m.py").write_text("def double(x): return x * 2\n")
+            (repo / "test_m.py").write_text("from m import double\nassert double(3) == 6\n")
+            (repo / "test_other.py").write_text("assert 1 == 1\n")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "good"], cwd=repo, stdout=subprocess.DEVNULL, check=True)
+            good = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+
+            (repo / "m.py").write_text("def double(x): return x * 3\n")
+            sel = testselect.select_tests(repo, db_path=Path(tmp) / "s.db")
+            self.assertEqual(sel["selected_tests"], ["test_m.py"])
+
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "bad"], cwd=repo, stdout=subprocess.DEVNULL, check=True)
+            bis = bisect_auto.bisect_regression(repo, good, f"{sys.executable} test_m.py")
+            self.assertTrue(bis["found"])
+            self.assertEqual(bis["culprit"]["subject"], "bad")
+
     def test_mcp_stdio_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = os.environ.copy()
@@ -157,7 +218,7 @@ class CodeCraftTests(unittest.TestCase):
                 proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n")
                 proc.stdin.flush()
                 resp = json.loads(proc.stdout.readline())
-                self.assertEqual(len(resp["result"]["tools"]), 9)
+                self.assertEqual(len(resp["result"]["tools"]), 14)
             finally:
                 proc.terminate()
                 proc.wait(timeout=3)

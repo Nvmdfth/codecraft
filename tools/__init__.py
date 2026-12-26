@@ -1,3 +1,3 @@
 """CodeCraft — Portable Antigravity CLI plugin toolkit for coding & efficiency mastery."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified standalone CLI entrypoint for CodeCraft tools."""
+"""Unified standalone CLI entrypoint for CodeCraft v0.2 tools."""
 
 from __future__ import annotations
 
@@ -14,10 +14,16 @@ COMMANDS = {
     "symindex": ("symindex", "Index repo symbols, refs, and impact radius"),
     "ctxpack": ("ctxpack", "Assemble token-budgeted context packet"),
     "check": ("post_edit_check", "Run fast syntax check (--check <file>)"),
+    "audit": ("quick_audit", "Run <15ms static bug-pattern micro-linter"),
+    "testselect": ("testselect", "Select minimal affected tests from git diff"),
+    "anchors": ("anchor_check", "Dry-run batch multi-file edit anchors"),
     "difffuzz": ("difffuzz", "Property & differential edge-case fuzzer"),
     "triage": ("triage", "Compress noisy error logs/tracebacks"),
+    "bisect": ("bisect_auto", "Non-destructive worktree git bisect + triage"),
+    "guard": ("context_guard", "Test PreToolUse context-bomb guard (--cmd ...)"),
     "memory": ("memory", "Episodic SQLite FTS5 memory store"),
     "probe": ("env_probe", "Detect machine tools and benchmark crossovers"),
+    "stats": ("telemetry", "Show cumulative CodeCraft efficiency telemetry"),
     "mcp": ("mcp_server", "Run stdio JSON-RPC 2.0 MCP server"),
 }
 
@@ -26,7 +32,7 @@ def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print("Usage: codecraft <command> [args...]\n\nCommands:")
         for name, (_, desc) in COMMANDS.items():
-            print(f"  {name:10s}  {desc}")
+            print(f"  {name:11s}  {desc}")
         return 0
     cmd = sys.argv[1]
     if cmd not in COMMANDS:

@@ -42,13 +42,19 @@ python3 tests/ab_eval.py --live
   /home/pi/Projects/codecraft/bin/codecraft --help
   ```
 
-## Components
-- `skeleton` (`tools/skeleton.py` + `skills/code-skeleton`) — Multi-language AST/signature outliner with exact line anchors
+## Components (v0.2 — 14 MCP Tools, 3 Lifecycle Hooks, 6 Skills)
+- `skeleton` (`tools/skeleton.py` + `skills/code-skeleton`) — Multi-language AST/signature/route/test outliner with exact line anchors
 - `symindex` (`tools/symindex.py`) — Incremental SQLite FTS5 symbol + reference + impact-radius index
 - `ctxpack` (`tools/ctxpack.py` + `skills/context-pack`) — Token-budgeted context assembler
-- `post-edit-check` (`hooks.json` + `tools/post_edit_check.py`) — Sub-second `PostToolUse` syntax/sanity hook
-- `difffuzz` (`tools/difffuzz.py` + `skills/diff-fuzz`) — Property & differential edge-case fuzzer
-- `triage` (`tools/triage.py` + `skills/fault-triage`) — Traceback/compiler-log compressor & delta-debugger
-- `memory` (`tools/memory.py` + `SessionStart` hook) — SQLite FTS5 + recency episodic memory store
+- `testselect` (`tools/testselect.py` + `skills/targeted-verify`) — Diff-driven minimal affected test selector
+- `quick_audit` (`tools/quick_audit.py` + `skills/targeted-verify`) — `<15 ms` AST & JS/TS static bug-pattern micro-linter
+- `anchor_check` (`tools/anchor_check.py` + `skills/targeted-verify`) — `<1 ms` pre-edit multi-file anchor verifier
+- `bisect_auto` (`tools/bisect_auto.py` + `skills/bisect-triage`) — Non-destructive worktree `git bisect` + `triage` autopilot
+- `post-edit-check` (`hooks.json` `PostToolUse` + `tools/post_edit_check.py`) — Sub-50ms syntax guard (`.py`/`.json`/`.toml`/`.sh`/`.js`/`.jsx`/`.ts`/`.tsx`/`.c`)
+- `context-guard` (`hooks.json` `PreToolUse` + `tools/context_guard.py`) — Sub-millisecond unclamped context-bomb guard (`cat`/`git log`/`git diff`/`find`)
+- `difffuzz` (`tools/difffuzz.py` + `skills/diff-fuzz`) — Property & differential edge-case fuzzer with delta shrinking
+- `triage` (`tools/triage.py` + `skills/fault-triage`) — Traceback/compiler-log compressor & root-cause packetizer
+- `memory` (`tools/memory.py` + `hooks.json` `SessionStart`) — SQLite FTS5 + recency episodic memory store
+- `telemetry` (`tools/telemetry.py` + `codecraft stats`) — Append-only JSONL usage, hook-catch, and token-savings tracker
 - `rules` (`rules/AGENTS.md` + `tools/env_probe.py`) — Evidence-backed efficiency & tool-routing rules
-- `mcp` (`mcp_config.json` + `tools/mcp_server.py`) — Zero-dep JSON-RPC 2.0 stdio MCP server
+- `mcp` (`mcp_config.json` + `tools/mcp_server.py`) — Zero-dep JSON-RPC 2.0 stdio MCP server exposing all 14 tools

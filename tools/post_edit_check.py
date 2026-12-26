@@ -9,8 +9,14 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+import telemetry  # noqa: E402
 
 
 def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
@@ -90,7 +96,9 @@ def handle_hook_payload(payload: dict) -> dict:
     if not p.is_absolute() and payload.get("cwd"):
         p = Path(payload["cwd"]) / p
 
+    t0 = time.monotonic()
     ok, checker, err = check_file(p)
+    telemetry.record_event("hook", "post_edit_check", (time.monotonic() - t0) * 1000, ok=True, caught=0 if ok else 1)
     if ok:
         return {}
     return {
