@@ -118,6 +118,21 @@ class CodeCraftTests(unittest.TestCase):
                 else:
                     self.assertIn("overwriteResult", out, f"Missed broken syntax on {fn}")
 
+            # Automatic error-only AST bug guard (catches error rules, ignores warning-only rules)
+            mut_py = Path(tmp) / "mut_default.py"
+            mut_py.write_text("def add_item(x, buf=[]):\n    buf.append(x)\n    return buf\n")
+            mut_out = post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(mut_py)}}})
+            self.assertIn("PY001", mut_out.get("overwriteResult", ""))
+
+            nan_js = Path(tmp) / "nan_cmp.js"
+            nan_js.write_text("export const isBad = (x) => x === NaN;\n")
+            nan_out = post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(nan_js)}}})
+            self.assertIn("JS003", nan_out.get("overwriteResult", ""))
+
+            warn_py = Path(tmp) / "warn_only.py"
+            warn_py.write_text("def f(x):\n    try:\n        return int(x)\n    except:\n        return 0\n")
+            self.assertEqual(post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(warn_py)}}}), {})
+
     def test_difffuzz_catches_and_shrinks(self):
         res = difffuzz.fuzz_callable(lambda s: s[0], kind="str", mode="no-crash")
         self.assertFalse(res["passed"])
@@ -218,7 +233,7 @@ class CodeCraftTests(unittest.TestCase):
                 proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n")
                 proc.stdin.flush()
                 resp = json.loads(proc.stdout.readline())
-                self.assertEqual(len(resp["result"]["tools"]), 14)
+                self.assertEqual(len(resp["result"]["tools"]), 7)
             finally:
                 proc.terminate()
                 proc.wait(timeout=3)

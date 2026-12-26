@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CodeCraft Zero-Dependency JSON-RPC 2.0 Stdio MCP Server (v0.2, 14 tools + telemetry)."""
+"""CodeCraft Zero-Dependency JSON-RPC 2.0 Stdio MCP Server (v0.3 — 7 consolidated tools + telemetry)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ import anchor_check  # noqa: E402
 import bisect_auto  # noqa: E402
 import ctxpack  # noqa: E402
 import difffuzz  # noqa: E402
-import env_probe  # noqa: E402
 import memory  # noqa: E402
 import quick_audit  # noqa: E402
 import skeleton  # noqa: E402
@@ -26,13 +25,13 @@ import telemetry  # noqa: E402
 import testselect  # noqa: E402
 import triage  # noqa: E402
 
-SERVER_INFO = {"name": "codecraft", "version": "0.2.0"}
+SERVER_INFO = {"name": "codecraft", "version": "0.3.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
     {
         "name": "codecraft_skeleton",
-        "description": "Extract a compact multi-language code outline (imports, classes, functions, routes, tests, exact line ranges) cutting token usage ~90%.",
+        "description": "Outline a file or directory (Python/JS/TS/C/Rust/Go) into imports, signatures, routes, tests, and exact [Lstart-Lend] anchors (~90% token cut).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -44,47 +43,52 @@ TOOLS = [
         },
     },
     {
-        "name": "codecraft_symbol_search",
-        "description": "Search symbols across a repository using incremental SQLite FTS5 + BM25 ranking.",
+        "name": "codecraft_explore",
+        "description": "Navigate repositories via incremental SQLite FTS5: 'search' symbols, trace transitive 'impact' callers/tests, or 'pack' token-budgeted context.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "repo": {"type": "string"},
-                "query": {"type": "string"},
-                "limit": {"type": "integer", "default": 15},
+                "action": {"type": "string", "enum": ["search", "impact", "pack"]},
+                "repo": {"type": "string", "description": "Repository root path"},
+                "query": {"type": "string", "description": "Symbol name, search query, or traceback snippet"},
+                "depth": {"type": "integer", "default": 2, "description": "Hop depth for 'impact'"},
+                "limit": {"type": "integer", "default": 15, "description": "Max hits for 'search'"},
+                "budget_tokens": {"type": "integer", "default": 3000, "description": "Token cap for 'pack'"},
             },
-            "required": ["repo", "query"],
+            "required": ["action", "repo", "query"],
         },
     },
     {
-        "name": "codecraft_impact_radius",
-        "description": "Trace transitive callers, affected files, and matching test files for a symbol before editing it.",
+        "name": "codecraft_verify",
+        "description": "Verify edits fast: 'verify_anchors' dry-runs batch targets, 'audit' runs <15ms bug-pattern scan, 'select_tests' picks minimal git-diff tests, 'difffuzz' fuzzes pure functions.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "repo": {"type": "string"},
-                "symbol": {"type": "string"},
-                "depth": {"type": "integer", "default": 2},
+                "action": {"type": "string", "enum": ["verify_anchors", "audit", "select_tests", "difffuzz"]},
+                "repo": {"type": "string", "default": ".", "description": "Repo root for 'select_tests'"},
+                "target": {"type": "string", "description": "File/dir for 'audit' or 'file.py:func' for 'difffuzz'"},
+                "ref": {"type": "string", "description": "Git ref for 'select_tests' or reference callable for 'difffuzz'"},
+                "dec": {"type": "string", "description": "Decoder callable for 'difffuzz' roundtrip mode"},
+                "edits": {
+                    "type": "array",
+                    "description": "Batch [{path, target}] list for 'verify_anchors'",
+                    "items": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}, "target": {"type": "string"}},
+                        "required": ["path", "target"],
+                    },
+                },
+                "kind": {"type": "string", "enum": ["str", "int", "float", "list_int", "json"], "default": "str"},
+                "mode": {"type": "string", "enum": ["no-crash", "idempotent", "roundtrip", "differential"], "default": "no-crash"},
+                "depth": {"type": "integer", "default": 3},
+                "count": {"type": "integer", "default": 120},
             },
-            "required": ["repo", "symbol"],
+            "required": ["action"],
         },
     },
     {
-        "name": "codecraft_context_pack",
-        "description": "Assemble a strict token-budgeted context packet (definitions, callers, tests, outlines) for a symbol, file, or traceback.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string"},
-                "query": {"type": "string"},
-                "budget_tokens": {"type": "integer", "default": 3000},
-            },
-            "required": ["repo", "query"],
-        },
-    },
-    {
-        "name": "codecraft_triage_error",
-        "description": "Compress noisy stack traces or compiler/test failure logs into a concise root-cause packet with local code windows.",
+        "name": "codecraft_triage",
+        "description": "Compress noisy stack traces or compiler/test failure logs (~97% token cut) into exact repo-local code windows and recent git diffs.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -96,48 +100,8 @@ TOOLS = [
         },
     },
     {
-        "name": "codecraft_difffuzz",
-        "description": "Run property-based or differential edge-case fuzzing with automatic counterexample shrinking on a Python callable (file.py:func).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "target": {"type": "string"},
-                "kind": {"type": "string", "enum": ["str", "int", "float", "list_int", "json"], "default": "str"},
-                "mode": {"type": "string", "enum": ["no-crash", "idempotent", "roundtrip", "differential"], "default": "no-crash"},
-                "ref": {"type": "string"},
-                "dec": {"type": "string"},
-                "count": {"type": "integer", "default": 120},
-            },
-            "required": ["target"],
-        },
-    },
-    {
-        "name": "codecraft_select_tests",
-        "description": "Map git diff hunks through symindex impact_radius to recommend the exact minimal affected test files and runner command.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string", "default": "."},
-                "ref": {"type": "string", "description": "Optional git ref to diff against (default: HEAD)"},
-                "depth": {"type": "integer", "default": 3},
-            },
-        },
-    },
-    {
-        "name": "codecraft_quick_audit",
-        "description": "Run a <15ms static bug-pattern micro-linter (mutable defaults, dup dict keys, bare except, unreachable code, NaN/typeof/debugger traps).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "target": {"type": "string", "description": "File or directory path"},
-                "max_files": {"type": "integer", "default": 200},
-            },
-            "required": ["target"],
-        },
-    },
-    {
         "name": "codecraft_bisect",
-        "description": "Run non-destructive git bisect inside a temporary git worktree to pinpoint the exact breaking commit + triaged failure packet.",
+        "description": "Run non-destructive git bisect in a temporary worktree to pinpoint the exact breaking commit + triaged failure packet.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -151,62 +115,27 @@ TOOLS = [
         },
     },
     {
-        "name": "codecraft_verify_anchors",
-        "description": "Dry-run a batch of multi-file {path, target} edit anchors to confirm every target matches exactly once before editing.",
+        "name": "codecraft_memory",
+        "description": "Persistent SQLite FTS5 episodic memory: 'remember' a fix/quirk/cmd, 'recall' top-k relevant lessons, or 'forget' by id.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "edits": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {"path": {"type": "string"}, "target": {"type": "string"}},
-                        "required": ["path", "target"],
-                    },
-                }
-            },
-            "required": ["edits"],
-        },
-    },
-    {
-        "name": "codecraft_memory_remember",
-        "description": "Store a verified fix, repo quirk, build command, or rule in CodeCraft episodic SQLite memory.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
+                "action": {"type": "string", "enum": ["remember", "recall", "forget"]},
                 "title": {"type": "string"},
                 "body": {"type": "string"},
+                "query": {"type": "string"},
                 "repo": {"type": "string", "default": "global"},
                 "kind": {"type": "string", "default": "lesson"},
                 "tags": {"type": "string", "default": ""},
-            },
-            "required": ["title", "body"],
-        },
-    },
-    {
-        "name": "codecraft_memory_recall",
-        "description": "Retrieve relevant past fixes, quirks, or commands from CodeCraft episodic memory.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string"},
-                "repo": {"type": "string"},
                 "limit": {"type": "integer", "default": 5},
+                "id": {"type": "integer"},
             },
-            "required": ["query"],
-        },
-    },
-    {
-        "name": "codecraft_env_probe",
-        "description": "Inspect local OS, CPU count, installed fast CLI tools, and recommended tool routing.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"bench": {"type": "boolean", "default": False}},
+            "required": ["action"],
         },
     },
     {
         "name": "codecraft_stats",
-        "description": "Return cumulative CodeCraft session telemetry (calls, avg latency, hook catches, and estimated tokens saved).",
+        "description": "Return cumulative CodeCraft telemetry (tool/hook counts, latency, catches, and estimated tokens saved).",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -216,6 +145,7 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
     t0 = time.monotonic()
     tokens_saved = 0
     is_err = False
+    metric_name = name
     try:
         if name == "codecraft_skeleton":
             target = Path(args["path"])
@@ -235,48 +165,57 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             tokens_saved = max(0, (raw_chars - len(out)) // 4)
             return out, False
 
-        if name == "codecraft_symbol_search":
-            res = symindex.search_symbols(Path(args["repo"]), args["query"], limit=int(args.get("limit", 15)))
-            return json.dumps(res, indent=2), False
+        if name == "codecraft_explore":
+            act = args["action"]
+            metric_name = f"{name}:{act}"
+            repo = Path(args["repo"])
+            query = args["query"]
+            if act == "search":
+                res = symindex.search_symbols(repo, query, limit=int(args.get("limit", 15)))
+                return json.dumps(res, indent=2), False
+            if act == "impact":
+                res = symindex.impact_radius(repo, query, depth=int(args.get("depth", 2)))
+                return json.dumps(res, indent=2), False
+            if act == "pack":
+                res = ctxpack.pack_context(repo, query, budget_tokens=int(args.get("budget_tokens", 3000)))
+                return res["packed_context"] or "(no matching context found)", False
+            is_err = True
+            return f"Unknown explore action: {act}", True
 
-        if name == "codecraft_impact_radius":
-            res = symindex.impact_radius(Path(args["repo"]), args["symbol"], depth=int(args.get("depth", 2)))
-            return json.dumps(res, indent=2), False
+        if name == "codecraft_verify":
+            act = args["action"]
+            metric_name = f"{name}:{act}"
+            if act == "verify_anchors":
+                res = anchor_check.verify_anchors(args["edits"])
+                return json.dumps(res, indent=2), False
+            if act == "audit":
+                res = quick_audit.audit_target(Path(args["target"]), max_files=int(args.get("max_files", 200)))
+                return json.dumps(res, indent=2), False
+            if act == "select_tests":
+                res = testselect.select_tests(
+                    Path(args.get("repo", ".")), ref=args.get("ref"), depth=int(args.get("depth", 3))
+                )
+                return json.dumps(res, indent=2), False
+            if act == "difffuzz":
+                fn = difffuzz._load_callable(args["target"])
+                ref_fn = difffuzz._load_callable(args["ref"]) if args.get("ref") else None
+                dec_fn = difffuzz._load_callable(args["dec"]) if args.get("dec") else None
+                res = difffuzz.fuzz_callable(
+                    fn,
+                    kind=args.get("kind", "str"),
+                    mode=args.get("mode", "no-crash"),
+                    ref_fn=ref_fn,
+                    dec_fn=dec_fn,
+                    count=int(args.get("count", 120)),
+                )
+                return json.dumps(res, indent=2), False
+            is_err = True
+            return f"Unknown verify action: {act}", True
 
-        if name == "codecraft_context_pack":
-            res = ctxpack.pack_context(
-                Path(args["repo"]), args["query"], budget_tokens=int(args.get("budget_tokens", 3000))
-            )
-            return res["packed_context"] or "(no matching context found)", False
-
-        if name == "codecraft_triage_error":
+        if name == "codecraft_triage":
             res = triage.triage_log(args["raw_log"], repo=Path(args.get("repo", ".")), radius=int(args.get("radius", 4)))
             tokens_saved = max(0, res["raw_tokens"] - res["packet_tokens"])
             return res["packet"], False
-
-        if name == "codecraft_difffuzz":
-            fn = difffuzz._load_callable(args["target"])
-            ref_fn = difffuzz._load_callable(args["ref"]) if args.get("ref") else None
-            dec_fn = difffuzz._load_callable(args["dec"]) if args.get("dec") else None
-            res = difffuzz.fuzz_callable(
-                fn,
-                kind=args.get("kind", "str"),
-                mode=args.get("mode", "no-crash"),
-                ref_fn=ref_fn,
-                dec_fn=dec_fn,
-                count=int(args.get("count", 120)),
-            )
-            return json.dumps(res, indent=2), False
-
-        if name == "codecraft_select_tests":
-            res = testselect.select_tests(
-                Path(args.get("repo", ".")), ref=args.get("ref"), depth=int(args.get("depth", 3))
-            )
-            return json.dumps(res, indent=2), False
-
-        if name == "codecraft_quick_audit":
-            res = quick_audit.audit_target(Path(args["target"]), max_files=int(args.get("max_files", 200)))
-            return json.dumps(res, indent=2), False
 
         if name == "codecraft_bisect":
             res = bisect_auto.bisect_regression(
@@ -288,29 +227,27 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             )
             return json.dumps(res, indent=2), False
 
-        if name == "codecraft_verify_anchors":
-            res = anchor_check.verify_anchors(args["edits"])
-            return json.dumps(res, indent=2), False
-
-        if name == "codecraft_memory_remember":
-            res = memory.remember(
-                title=args["title"],
-                body=args["body"],
-                repo=args.get("repo", "global"),
-                kind=args.get("kind", "lesson"),
-                tags=args.get("tags", ""),
-            )
-            return json.dumps(res, indent=2), False
-
-        if name == "codecraft_memory_recall":
-            res = memory.recall(args["query"], repo=args.get("repo"), limit=int(args.get("limit", 5)))
-            return json.dumps(res, indent=2), False
-
-        if name == "codecraft_env_probe":
-            out = env_probe.detect_env()
-            if args.get("bench"):
-                out["benchmarks"] = env_probe.benchmark_crossovers()
-            return json.dumps(out, indent=2), False
+        if name == "codecraft_memory":
+            act = args["action"]
+            metric_name = f"{name}:{act}"
+            if act == "remember":
+                res = memory.remember(
+                    title=args["title"],
+                    body=args["body"],
+                    repo=args.get("repo", "global"),
+                    kind=args.get("kind", "lesson"),
+                    tags=args.get("tags", ""),
+                )
+                return json.dumps(res, indent=2), False
+            if act == "recall":
+                repo = args.get("repo")
+                res = memory.recall(args["query"], repo=None if repo == "global" else repo, limit=int(args.get("limit", 5)))
+                return json.dumps(res, indent=2), False
+            if act == "forget":
+                res = memory.forget(int(args["id"]))
+                return json.dumps(res, indent=2), False
+            is_err = True
+            return f"Unknown memory action: {act}", True
 
         if name == "codecraft_stats":
             return json.dumps(telemetry.summarize_stats(), indent=2), False
@@ -322,7 +259,7 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
         return f"Tool error ({type(exc).__name__}): {exc}", True
     finally:
         if name != "codecraft_stats":
-            telemetry.record_event("mcp", name, (time.monotonic() - t0) * 1000, ok=not is_err, tokens_saved=tokens_saved)
+            telemetry.record_event("mcp", metric_name, (time.monotonic() - t0) * 1000, ok=not is_err, tokens_saved=tokens_saved)
 
 
 def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:

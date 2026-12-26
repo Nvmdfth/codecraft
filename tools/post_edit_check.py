@@ -16,7 +16,25 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
+import quick_audit  # noqa: E402
 import telemetry  # noqa: E402
+
+
+def _check_error_bugs(path: Path) -> tuple[bool, str, str]:
+    """Run <2ms error-only static bug checks (zero-FP rules: mutable defaults, dup keys, tuple assert, NaN/typeof)."""
+    ext = path.suffix.lower()
+    if ext not in (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"):
+        return True, "", ""
+    try:
+        src = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True, "", ""
+    findings = quick_audit.audit_python(path, src) if ext == ".py" else quick_audit.audit_js_ts(path, src)
+    errs = [f for f in findings if f.severity == "error"]
+    if not errs:
+        return True, "", ""
+    lines = [f"{path.name}:{f.line} [{f.rule}] {f.message}" for f in errs[:5]]
+    return False, "quick-audit", "\n".join(lines)
 
 
 def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
@@ -29,11 +47,12 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
         try:
             src = path.read_text(encoding="utf-8", errors="replace")
             ast.parse(src, filename=str(path))
-            return True, "py-ast", ""
         except SyntaxError as exc:
             line = exc.lineno or 0
             col = exc.offset or 0
             return False, "py-ast", f"{path.name}:{line}:{col}: {exc.msg}"
+        ok_b, chk_b, err_b = _check_error_bugs(path)
+        return (True, "py-ast", "") if ok_b else (False, chk_b, err_b)
 
     if ext == ".json":
         try:
@@ -54,15 +73,24 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
 
     if ext in (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"):
         if shutil.which("bun"):
-            return _run_cmd(["bun", "build", "--no-bundle", str(path)], "bun-syntax", timeout)
+            ok_s, chk_s, err_s = _run_cmd(["bun", "build", "--no-bundle", str(path)], "bun-syntax", timeout)
+            if not ok_s:
+                return False, chk_s, err_s
+            ok_b, chk_b, err_b = _check_error_bugs(path)
+            return (True, chk_s, "") if ok_b else (False, chk_b, err_b)
         if ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
             src = path.read_text(encoding="utf-8", errors="replace")
             is_esm = ext == ".mjs" or (
                 ext == ".js" and any(ln.lstrip().startswith(("import ", "export ")) for ln in src.splitlines())
             )
             mode = "module" if is_esm else "commonjs"
-            return _run_cmd(["node", f"--input-type={mode}", "--check"], f"node-{mode}", timeout, stdin_text=src)
-        return True, "unsupported", ""
+            ok_s, chk_s, err_s = _run_cmd(["node", f"--input-type={mode}", "--check"], f"node-{mode}", timeout, stdin_text=src)
+            if not ok_s:
+                return False, chk_s, err_s
+            ok_b, chk_b, err_b = _check_error_bugs(path)
+            return (True, chk_s, "") if ok_b else (False, chk_b, err_b)
+        ok_b, chk_b, err_b = _check_error_bugs(path)
+        return (True, "unsupported", "") if ok_b else (False, chk_b, err_b)
 
     if ext == ".c" and shutil.which("gcc"):
         return _run_cmd(["gcc", "-fsyntax-only", "-x", "c", str(path)], "gcc-syntax", timeout)
