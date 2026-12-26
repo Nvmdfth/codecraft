@@ -46,13 +46,17 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
     if ext in (".sh", ".bash") and shutil.which("bash"):
         return _run_cmd(["bash", "-n", str(path)], "bash-n", timeout)
 
-    if ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
-        src = path.read_text(encoding="utf-8", errors="replace")
-        is_esm = ext == ".mjs" or (
-            ext == ".js" and any(ln.lstrip().startswith(("import ", "export ")) for ln in src.splitlines())
-        )
-        mode = "module" if is_esm else "commonjs"
-        return _run_cmd(["node", f"--input-type={mode}", "--check"], f"node-{mode}", timeout, stdin_text=src)
+    if ext in (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"):
+        if shutil.which("bun"):
+            return _run_cmd(["bun", "build", "--no-bundle", str(path)], "bun-syntax", timeout)
+        if ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
+            src = path.read_text(encoding="utf-8", errors="replace")
+            is_esm = ext == ".mjs" or (
+                ext == ".js" and any(ln.lstrip().startswith(("import ", "export ")) for ln in src.splitlines())
+            )
+            mode = "module" if is_esm else "commonjs"
+            return _run_cmd(["node", f"--input-type={mode}", "--check"], f"node-{mode}", timeout, stdin_text=src)
+        return True, "unsupported", ""
 
     if ext == ".c" and shutil.which("gcc"):
         return _run_cmd(["gcc", "-fsyntax-only", "-x", "c", str(path)], "gcc-syntax", timeout)

@@ -95,6 +95,23 @@ class CodeCraftTests(unittest.TestCase):
             bad_out = post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(bad_p)}}})
             self.assertIn("overwriteResult", bad_out)
 
+            # TS / TSX / JSX syntax checking
+            for fn, code, expect_ok in [
+                ("ok.ts", "export interface X { a: number; }\nexport const f = (x: X): number => x.a;\n", True),
+                ("bad.ts", "export const f = (x: number): number => x + ;\n", False),
+                ("ok.tsx", "export const C = ({ n }: { n: string }) => <div>{n}</div>;\n", True),
+                ("bad.tsx", "export const C = ({ n }: { n: string }) => <div>{n}</span>;\n", False),
+                ("ok.jsx", "export function B() { return <section><p>hi</p></section>; }\n", True),
+                ("bad.jsx", "export function B() { return <section><p>hi</section>; }\n", False),
+            ]:
+                fp = Path(tmp) / fn
+                fp.write_text(code)
+                out = post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(fp)}}})
+                if expect_ok:
+                    self.assertEqual(out, {}, f"Unexpected failure on {fn}: {out}")
+                else:
+                    self.assertIn("overwriteResult", out, f"Missed broken syntax on {fn}")
+
     def test_difffuzz_catches_and_shrinks(self):
         res = difffuzz.fuzz_callable(lambda s: s[0], kind="str", mode="no-crash")
         self.assertFalse(res["passed"])

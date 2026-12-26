@@ -12,7 +12,7 @@ Evidence-backed workflow rules distilled from empirical benchmarks. Prefer CodeC
 - **Batch independent operations**: Issue independent reads, searches, and edits in parallel; chain dependent shell checks with `&&`.
 
 ## 3. Fail-Fast Verification & Hardening
-- **Trust & act on post-edit checks**: CodeCraft's `PostToolUse` hook validates syntax (`.py`, `.json`, `.toml`, `.sh`, `.js` ESM/CJS, `.c`) automatically after edits—fix any flagged error immediately.
+- **Trust & act on post-edit checks**: CodeCraft's `PostToolUse` hook validates syntax (`.py`, `.json`, `.toml`, `.sh`, `.js`/`.jsx`/`.ts`/`.tsx`, `.c`) automatically after edits—fix any flagged error immediately.
 - **Triage verbose failures first**: Pipe noisy logs/tracebacks through `codecraft_triage_error` (~97% token cut) to get exact repo-local failure windows and recent git diffs.
 - **Fuzz non-trivial pure logic**: Run `codecraft_difffuzz` (`no-crash`, `idempotent`, `roundtrip`, or `differential`) on parsers, normalizers, codecs, and refactors before claiming done; add shrunk counterexamples as permanent unit tests.
 
