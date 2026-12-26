@@ -75,6 +75,10 @@ def remember(
     tags: str = "",
     db_path: Path | None = None,
 ) -> dict:
+    if repo != "global":
+        if not os.path.isabs(repo):
+            raise ValueError(f"repo must be an absolute workspace path or 'global', got {repo!r}")
+        repo = str(Path(repo).resolve())
     db_path = db_path or default_db_path()
     conn = open_db(db_path)
     now = time.time()

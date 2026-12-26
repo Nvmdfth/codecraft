@@ -20,6 +20,11 @@ if str(_HERE) not in sys.path:
 
 from skeleton import collect_paths, extract_file  # noqa: E402
 
+TEST_FILE_RE = re.compile(
+    r"(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|[^/]+Tests?\.(?:java|kt|swift|cs))$"
+    r"|(?:^|/)__tests__/"
+)
+
 IDENT_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]{2,}\b")
 STOP_REF_SYMBOLS = {
     "self", "this", "true", "false", "null", "none", "return",
@@ -321,8 +326,10 @@ def impact_radius(repo: Path, symbol: str, depth: int = 2, db_path: Path | None 
     affected_files: set[str] = set()
     test_files: set[str] = set()
 
-    for r in conn.execute("SELECT rel_path FROM symbols WHERE name = ?", (symbol,)):
+    definitions: list[str] = []
+    for r in conn.execute("SELECT rel_path, line FROM symbols WHERE name = ? ORDER BY rel_path, line", (symbol,)):
         affected_files.add(r["rel_path"])
+        definitions.append(f"{r['rel_path']}:{r['line']}")
 
     while queue:
         cur, d = queue.popleft()
@@ -334,7 +341,7 @@ def impact_radius(repo: Path, symbol: str, depth: int = 2, db_path: Path | None 
         for r in rows:
             rp = r["rel_path"]
             affected_files.add(rp)
-            if "test" in rp.lower():
+            if TEST_FILE_RE.search(rp):
                 test_files.add(rp)
             layers.setdefault(d + 1, []).append(
                 {"target": cur, "caller": r["caller"], "rel_path": rp, "line": r["line"], "snippet": r["snippet"]}
@@ -348,11 +355,35 @@ def impact_radius(repo: Path, symbol: str, depth: int = 2, db_path: Path | None 
     return {
         "symbol": symbol,
         "depth": depth,
+        "definitions": definitions,
         "affected_files": sorted(affected_files),
         "test_files": sorted(test_files),
         "transitive_callers": sorted(visited - {symbol}),
         "hops": {str(k): v[:30] for k, v in layers.items()},
     }
+
+
+def _capped(items: list[str], limit: int) -> str:
+    more = f", +{len(items) - limit} more" if len(items) > limit else ""
+    return ", ".join(items[:limit]) + more
+
+
+def format_impact(res: dict, max_callers: int = 40) -> str:
+    """Compact, bounded text for an agent: a common name can match thousands of references."""
+    defs = res["definitions"]
+    lines = [f"impact `{res['symbol']}` (depth {res['depth']}): {len(defs)} definitions: {_capped(defs, 5) or 'none'}"]
+    if len(defs) > 1:
+        lines.append("Matched by name only, so callers may belong to any of these definitions.")
+    sites = [f"{h['rel_path']}:{h['line']} {h['caller'] or '<top>'}" for hop in res["hops"].values() for h in hop]
+    total = len(res["transitive_callers"])
+    lines.append(f"call sites (first {min(len(sites), max_callers)}; {total} distinct callers):")
+    lines += [f"  {s}" for s in sites[:max_callers]]
+    hidden = max(total, len(sites)) - max_callers
+    if hidden > 0:
+        lines.append(f"  ... about {hidden} more; narrow with rg")
+    lines.append(f"test files: {_capped(res['test_files'], 10) or 'none'}")
+    lines.append(f"affected files ({len(res['affected_files'])}): {_capped(res['affected_files'], 15)}")
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -378,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     p_imp = sub.add_parser("impact")
     p_imp.add_argument("repo")
     p_imp.add_argument("symbol")
-    p_imp.add_argument("--depth", type=int, default=2)
+    p_imp.add_argument("--depth", type=int, default=1)
     p_imp.add_argument("--db", default=None)
 
     args = parser.parse_args(argv)

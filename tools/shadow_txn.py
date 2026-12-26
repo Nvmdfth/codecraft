@@ -15,7 +15,8 @@ from pathlib import Path
 
 
 def _repo_state_dir(repo: Path) -> Path:
-    base = Path(os.environ.get("PLUGIN_DATA") or (Path.home() / ".codecraft"))
+    # Not PLUGIN_DATA: a shell `rollback` must find what the plugin's `begin` wrote
+    base = Path(os.environ.get("CODECRAFT_STATE_DIR") or (Path.home() / ".codecraft"))
     key = hashlib.sha256(str(repo.resolve()).encode("utf-8")).hexdigest()[:16]
     d = base / "repos" / key
     d.mkdir(parents=True, exist_ok=True)
@@ -138,7 +139,11 @@ def _find_txn(txns: list[dict], txn_id: str | None) -> dict:
     if not txns:
         raise RuntimeError("No active CodeCraft transactions")
     if not txn_id:
-        return txns[-1]
+        # Rollback safety backups are only reachable by explicit id
+        for t in reversed(txns):
+            if not t["id"].startswith("pre-rollback-"):
+                return t
+        raise RuntimeError("No active CodeCraft transactions")
     for t in reversed(txns):
         if t["id"] == txn_id:
             return t
@@ -237,6 +242,7 @@ def rollback_txn(repo: Path, txn_id: str | None = None, force: bool = False) -> 
         "safety_backup_id": backup_id,
         "restored_files": len(snap_set),
         "removed_new_files": removed_files,
+        "restore_hint": f"Removed files may include ones a person created. To undo this rollback: rollback with id {backup_id}",
         "elapsed_ms": round((time.monotonic() - t0) * 1000, 2),
     }
 

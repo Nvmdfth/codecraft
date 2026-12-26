@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,7 @@ import telemetry  # noqa: E402
 
 
 def _check_error_bugs(path: Path) -> tuple[bool, str, str]:
-    """Run <2ms error-only static bug checks (zero-FP rules: mutable defaults, dup keys, tuple assert, NaN/typeof)."""
+    """Run <2ms error-only static bug checks (zero-FP rules: dup keys, tuple assert, NaN/typeof)."""
     ext = path.suffix.lower()
     if ext not in (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"):
         return True, "", ""
@@ -55,6 +56,8 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
         return (True, "py-ast", "") if ok_b else (False, chk_b, err_b)
 
     if ext == ".json":
+        if path.name.startswith(("tsconfig", "jsconfig", "devcontainer")) or path.parent.name == ".vscode":
+            return True, "jsonc-skip", ""  # comments and trailing commas are valid here
         try:
             json.loads(path.read_text(encoding="utf-8", errors="replace"))
             return True, "json", ""
@@ -69,6 +72,15 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
             return False, "toml", f"{path.name}: {exc}"
 
     if ext in (".sh", ".bash") and shutil.which("bash"):
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            first = fh.readline()
+        if first.startswith("#!") and not re.search(r"\b(?:ba|da)?sh\b", first):
+            if "python" in first:
+                try:
+                    ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=str(path))
+                except SyntaxError as exc:
+                    return False, "py-ast", f"{path.name}:{exc.lineno or 0}: {exc.msg}"
+            return True, "shebang", ""
         return _run_cmd(["bash", "-n", str(path)], "bash-n", timeout)
 
     if ext in (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"):
@@ -95,13 +107,13 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
     if ext == ".c" and shutil.which("gcc"):
         ok_c, chk_c, err_c = _run_cmd(["gcc", "-fsyntax-only", "-I", str(path.parent), "-x", "c", str(path)], "gcc-syntax", timeout)
         if not ok_c and "No such file or directory" in err_c and "#include" in err_c and not any(": error:" in ln for ln in err_c.splitlines()):
-            return True, "gcc-missing-hdr", ""
+            return True, "gcc-missing-hdr", _unverified_note(path, err_c)
         return ok_c, chk_c, err_c
 
     if ext in (".cpp", ".cc", ".cxx") and shutil.which("g++"):
         ok_c, chk_c, err_c = _run_cmd(["g++", "-fsyntax-only", "-I", str(path.parent), "-x", "c++", str(path)], "g++-syntax", timeout)
         if not ok_c and "No such file or directory" in err_c and "#include" in err_c and not any(": error:" in ln for ln in err_c.splitlines()):
-            return True, "g++-missing-hdr", ""
+            return True, "g++-missing-hdr", _unverified_note(path, err_c)
         return ok_c, chk_c, err_c
 
     if ext == ".rs" and shutil.which("rustfmt"):
@@ -111,6 +123,12 @@ def check_file(path: Path, timeout: float = 3.0) -> tuple[bool, str, str]:
         return _run_cmd(["gofmt", "-e", str(path)], "gofmt-syntax", timeout)
 
     return True, "unsupported", ""
+
+
+def _unverified_note(path: Path, err: str) -> str:
+    """The compiler stops at a missing header, so nothing after it was checked; say so."""
+    first = next((ln for ln in err.splitlines() if "No such file or directory" in ln), "missing header")
+    return f"{path.name}: syntax NOT verified, compiler stopped at a missing header ({first.split('error:')[-1].strip()})"
 
 
 def _run_cmd(cmd: list[str], name: str, timeout: float, stdin_text: str | None = None) -> tuple[bool, str, str]:
@@ -143,7 +161,7 @@ def handle_hook_payload(payload: dict) -> dict:
     ok, checker, err = check_file(p)
     telemetry.record_event("hook", "post_edit_check", (time.monotonic() - t0) * 1000, ok=True, caught=0 if ok else 1)
     if ok:
-        return {}
+        return {"overwriteResult": f"Edit applied to {p}. CodeCraft note: {err}"} if err else {}
     return {
         "overwriteResult": (
             f"Edit applied to {p}, BUT CodeCraft post-edit check FAILED ({checker}):\n"

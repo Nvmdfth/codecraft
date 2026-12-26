@@ -20,11 +20,10 @@ if str(_HERE) not in sys.path:
 import skeleton  # noqa: E402
 import symindex  # noqa: E402
 
+TEST_FILE_RE = symindex.TEST_FILE_RE
+
 DIFF_FILE_RE = re.compile(r"^\+\+\+ b/(.+)$")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-TEST_FILE_RE = re.compile(
-    r"(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|[^/]+Tests?\.(?:java|kt|swift|cs))$"
-)
 
 
 def parse_git_diff_hunks(repo: Path, ref: str | None = None) -> dict[str, list[tuple[int, int]]]:

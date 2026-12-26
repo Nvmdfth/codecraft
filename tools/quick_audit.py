@@ -59,7 +59,7 @@ def audit_python(path: Path, source: str) -> list[Finding]:
             for d in list(node.args.defaults) + [x for x in node.args.kw_defaults if x is not None]:
                 if isinstance(d, (ast.List, ast.Dict, ast.Set)):
                     findings.append(
-                        Finding(fname, d.lineno, "PY001", "error", f"Mutable default argument in '{node.name}' (shared across calls)")
+                        Finding(fname, d.lineno, "PY001", "warning", f"Mutable default argument in '{node.name}' (shared across calls)")
                     )
             check_block(node.body)
         elif isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)):

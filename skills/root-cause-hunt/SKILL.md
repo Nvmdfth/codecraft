@@ -1,26 +1,17 @@
 ---
 name: root-cause-hunt
 description: >-
-  End-to-end debugging and regression-hunting playbook using CodeCraft: compress
-  noisy failure logs, capture pre-crash variable timelines without adding print
-  statements, pack caller context under budget, run non-destructive worktree git
-  bisect, shrink reproducers with difffuzz, and persist the verified fix.
+  Extra steps for a bug that reading the code and the traceback has not explained:
+  a very large failure log, a hidden Python state bug, or a regression with a
+  known good commit. Not for errors whose cause is already visible.
 ---
 
-# Root-Cause Hunt Playbook
+# Root-Cause Hunt
 
-Use this sequence whenever diagnosing verbose test failures, subtle state corruption, or "worked before" regressions:
+Start by reading the error. Use a step only when it answers an open question.
 
-1. **Compress the Failure First**
-   - Pass error output to `codecraft_debug(action="triage", raw_log=<log>, repo=<repo>)` (~97% token cut) to get exact repo-local failure windows and recent git diffs.
-
-2. **Zero-Print Flight Recorder (For Subtle State Bugs)**
-   - Before adding `print()` statements to Python code, run `codecraft_debug(action="trace", repo=<repo>, target_argv=[...])` once (~225 ms) to capture the last 25 local-variable mutations right before the exception.
-
-3. **Pack Context or Bisect History Non-Destructively**
-   - Call `codecraft_explore(action="pack", repo=<repo>, query=<symbol_or_trace>, budget_tokens=3000)` to pull definitions, callers, and tests under budget.
-   - For historical regressions, run `codecraft_debug(action="bisect", repo=<repo>, good_ref=<ref>, check_cmd="<cmd>")` inside a disposable `git worktree` (preserving dirty local edits).
-
-4. **Fix, Harden & Remember**
-   - Shrink edge-case reproducers with `codecraft_verify(action="difffuzz", ...)` and verify via `codecraft_verify(action="select_tests", repo=<repo>)`.
-   - Persist non-obvious fixes via `codecraft_memory(action="remember", kind="fix", ...)`.
+1. **Log too big to read:** `<cmd> > /tmp/run.log 2>&1`, then `codecraft_debug(action="triage", repo=<abs repo>, log_path="/tmp/run.log")`.
+2. **Python, cause not in the traceback:** `codecraft_debug(action="trace", repo=<abs repo>, target_argv=[...])` shows variable changes before the failure.
+3. **Worked before:** run `git bisect`, or `codecraft bisect` from the plugin's `bin/`, which uses a throwaway worktree.
+4. **Parser or math edge case:** `codecraft_verify(action="difffuzz", target="/abs/file.py:func")`.
+5. **Non-obvious cause:** `codecraft_memory(action="remember", repo=<abs workspace>, kind="fix", ...)`.

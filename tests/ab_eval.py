@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -350,7 +351,7 @@ def stage_workspace(task: TaskSpec, dest: Path, with_codecraft: bool) -> None:
         shutil.copytree(
             PLUGIN_SRC,
             plug_dir,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", ".codecraft", "tests"),
+            ignore=shutil.ignore_patterns(".git", "__pycache__", ".codecraft", "tests", "CLAUDE_REVIEW.md", "OPUS_REVIEW.md"),
         )
 
 
@@ -436,6 +437,22 @@ def run_live_arm(task: TaskSpec, repo: Path, timeout_s: int, model: str | None, 
     }
 
 
+def plugin_enabled_globally(listing: str) -> bool:
+    """A globally enabled install would load CodeCraft into the control arm too."""
+    return re.search(r"\bcodecraft\b[^\n]*\(enabled", listing) is not None
+
+
+def write_results(out_file: Path, summary: dict) -> None:
+    """Keep earlier results, including failed gates, under a timestamped name."""
+    if out_file.is_file() and out_file.name.startswith("live_"):
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(out_file.stat().st_mtime))
+        dest, n = out_file.with_name(f"{out_file.stem}.{stamp}.json"), 1
+        while dest.exists():
+            dest, n = out_file.with_name(f"{out_file.stem}.{stamp}-{n}.json"), n + 1
+        out_file.rename(dest)
+    out_file.write_text(json.dumps(summary, indent=2) + "\n")
+
+
 def run_live(selected_tasks: list[TaskSpec], timeout_s: int, model: str | None, repeats: int = 1) -> dict:
     t0 = time.monotonic()
     pairs = []
@@ -485,13 +502,17 @@ def main(argv: list[str] | None = None) -> int:
     assert selected, f"No matching tasks for {args.tasks!r}"
 
     if args.live:
+        listing = subprocess.run(["agy", "plugin", "list"], capture_output=True, text=True, timeout=30).stdout
+        if plugin_enabled_globally(listing):
+            print("codecraft is enabled globally; run `agy plugin disable codecraft` first.", file=sys.stderr)
+            return 1
         summary = run_live(selected, args.timeout, args.model, repeats=max(1, args.repeats))
         out_file = ART_DIR / "live_ab_results.json"
     else:
         summary = run_dry(selected)
         out_file = ART_DIR / "metrics.json"
 
-    out_file.write_text(json.dumps(summary, indent=2) + "\n")
+    write_results(out_file, summary)
     print(json.dumps(summary, indent=2))
     return 0
 

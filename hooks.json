@@ -8,20 +8,6 @@
       }
     ]
   },
-  "codecraft-context-guard": {
-    "PreToolUse": [
-      {
-        "matcher": "run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 ./tools/context_guard.py",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  },
   "codecraft-post-edit-verify": {
     "PostToolUse": [
       {

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,10 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-import anchor_check  # noqa: E402
 import bisect_auto  # noqa: E402
-import context_guard  # noqa: E402
-import ctxpack  # noqa: E402
 import difffuzz  # noqa: E402
 import env_probe  # noqa: E402
 import flight_recorder  # noqa: E402
@@ -25,7 +23,6 @@ import memory  # noqa: E402
 import post_edit_check  # noqa: E402
 import quick_audit  # noqa: E402
 import receipt  # noqa: E402
-import repo_dna  # noqa: E402
 import shadow_txn  # noqa: E402
 import skeleton  # noqa: E402
 import symindex  # noqa: E402
@@ -40,9 +37,15 @@ class CodeCraftTests(unittest.TestCase):
         self._orig_pdata = os.environ.get("PLUGIN_DATA")
         self._orig_tel = os.environ.get("CODECRAFT_TELEMETRY_PATH")
         os.environ["PLUGIN_DATA"] = self._tmp_pdata.name
+        self._orig_state = os.environ.get("CODECRAFT_STATE_DIR")
+        os.environ["CODECRAFT_STATE_DIR"] = self._tmp_pdata.name
         os.environ["CODECRAFT_TELEMETRY_PATH"] = str(Path(self._tmp_pdata.name) / "usage.jsonl")
 
     def tearDown(self):
+        if self._orig_state is None:
+            os.environ.pop("CODECRAFT_STATE_DIR", None)
+        else:
+            os.environ["CODECRAFT_STATE_DIR"] = self._orig_state
         if self._orig_pdata is None:
             os.environ.pop("PLUGIN_DATA", None)
         else:
@@ -152,7 +155,7 @@ class CodeCraftTests(unittest.TestCase):
             collected = [p.name for p in skeleton.collect_paths(Path(tmp))]
             self.assertNotIn("lib.min.js", collected)
 
-    def test_symindex_and_ctxpack(self):
+    def test_symindex_impact(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "r"
             repo.mkdir()
@@ -164,10 +167,6 @@ class CodeCraftTests(unittest.TestCase):
             imp = symindex.impact_radius(repo, "core_fn", depth=2, db_path=db)
             self.assertIn("run", imp["transitive_callers"])
             self.assertIn("test_app.py", imp["test_files"])
-
-            packed = ctxpack.pack_context(repo, "core_fn", budget_tokens=1500, db_path=db)
-            self.assertLessEqual(packed["used_tokens"], 1500)
-            self.assertIn("lib.py", packed["included_files"])
 
     def test_post_edit_check_hook_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -203,7 +202,7 @@ class CodeCraftTests(unittest.TestCase):
             mut_py = Path(tmp) / "mut_default.py"
             mut_py.write_text("def add_item(x, buf=[]):\n    buf.append(x)\n    return buf\n")
             mut_out = post_edit_check.handle_hook_payload({"toolCall": {"args": {"Path": str(mut_py)}}})
-            self.assertIn("PY001", mut_out.get("overwriteResult", ""))
+            self.assertEqual(mut_out, {})  # PY001 is a note: an intentional cache is valid
 
             nan_js = Path(tmp) / "nan_cmp.js"
             nan_js.write_text("export const isBad = (x) => x === NaN;\n")
@@ -242,7 +241,7 @@ class CodeCraftTests(unittest.TestCase):
         self.assertIn("python3", info["present"])
         self.assertGreaterEqual(info["cpus"], 1)
 
-    def test_quick_audit_and_anchors(self):
+    def test_quick_audit(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "bug.py"
             p.write_text("def f(x=[]):\n    return x\n    y = 1\n")
@@ -251,41 +250,13 @@ class CodeCraftTests(unittest.TestCase):
             self.assertIn("PY001", rules)
             self.assertIn("PY004", rules)
 
-            anc = anchor_check.verify_anchors([{"path": str(p), "target": "def f(x=[]):\n    return x"}])
-            self.assertTrue(anc["all_ok"])
-
-    def test_context_guard_and_telemetry(self):
-        out = context_guard.handle_hook_payload(
-            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git log"}}}
-        )
-        self.assertEqual(out["decision"], "allow")
-        self.assertEqual(out["overwrite"]["CommandLine"], "git log -n 25")
-
-        # git log -- a.py must place -n 25 BEFORE `--`
-        dd = context_guard.handle_hook_payload(
-            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git log -- a.py"}}}
-        )
-        self.assertEqual(dd["overwrite"]["CommandLine"], "git log -n 25 -- a.py")
-
-        # Background `&` and `git diff --exit-code` must NOT be touched
-        for untouched in ("git log -n 5 | cat", "git log & echo hi", "git diff --exit-code"):
-            res = context_guard.handle_hook_payload(
-                {"toolCall": {"name": "run_command", "args": {"CommandLine": untouched}}}
-            )
-            self.assertNotIn("overwrite", res, f"Should not touch: {untouched}")
-
-        # Clamped git diff includes truncation notice
-        diff_clamped = context_guard.handle_hook_payload(
-            {"toolCall": {"name": "run_command", "args": {"CommandLine": "git diff"}}}
-        )
-        self.assertIn("truncated after 200 lines", diff_clamped["overwrite"]["CommandLine"])
-
+    def test_telemetry(self):
         with tempfile.TemporaryDirectory() as tmp:
             lp = Path(tmp) / "u.jsonl"
-            telemetry.record_event("mcp", "codecraft_skeleton", 5.0, ok=True, tokens_saved=1000, log_path=lp)
+            telemetry.record_event("mcp", "codecraft_skeleton", 5.0, ok=True, out_chars=100, log_path=lp)
             st = telemetry.summarize_stats(lp)
             self.assertEqual(st["events"], 1)
-            self.assertEqual(st["tokens_saved_est"], 1000)
+            self.assertEqual(st["by_tool"]["mcp:codecraft_skeleton"]["out_chars"], 100)
 
     def test_testselect_and_bisect(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -311,7 +282,7 @@ class CodeCraftTests(unittest.TestCase):
             self.assertTrue(bis["found"])
             self.assertEqual(bis["culprit"]["subject"], "bad")
 
-    def test_v10_txn_dna_trace_and_receipt(self):
+    def test_txn_trace_and_activity_card(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # 1. Shadow txn preserves pre-existing human dirty/untracked WIP
@@ -338,29 +309,17 @@ class CodeCraftTests(unittest.TestCase):
             self.assertEqual((repo / "untracked.txt").read_text(), "keep me\n")
             self.assertFalse((repo / "junk.py").exists())
 
-            # 2. Repo DNA layer boundary detection
-            dna_repo = root / "dna"
-            (dna_repo / "ui").mkdir(parents=True)
-            (dna_repo / "core").mkdir(parents=True)
-            for i in range(4):
-                (dna_repo / f"core/c{i}.py").write_text(f"def c{i}(): return {i}\n")
-                (dna_repo / f"ui/u{i}.py").write_text(f"from core.c{i} import c{i}\n")
-            layers = repo_dna.mine_layer_boundaries(dna_repo)
-            self.assertTrue(any(b["forbidden_reverse"] == "core -/-> ui" for b in layers["inferred_boundaries"]))
-
-            # 3. Flight recorder captures upstream variable cause
+            # 2. Flight recorder captures upstream variable cause
             bug_py = root / "bug_trace.py"
             bug_py.write_text("def f():\n    rate = None\n    return 10 * rate\nf()\n")
             tr = flight_recorder.trace_python(root, [str(bug_py)])
             self.assertTrue(tr["captured_exception"])
             self.assertIn("rate=None", tr["report"])
 
-            # 4. ROI receipt card
+            # 3. Activity card
             lp = root / "usage.jsonl"
-            telemetry.record_event("mcp", "codecraft_skeleton", 6.0, ok=True, tokens_saved=5000, log_path=lp)
-            rec = receipt.build_receipt(lp)
-            self.assertIn("CODECRAFT ROI RECEIPT", rec["card"])
-            self.assertEqual(rec["tokens_saved_est"], 5000)
+            telemetry.record_event("mcp", "codecraft_skeleton", 6.0, ok=True, out_chars=50, log_path=lp)
+            self.assertIn("CodeCraft activity", receipt.build_receipt(lp)["card"])
 
     def test_claude_review_regressions(self):
         """Regression suite covering every verified issue from CLAUDE_REVIEW.md."""
@@ -475,6 +434,86 @@ class CodeCraftTests(unittest.TestCase):
             hook = memory.handle_session_start({"workspacePaths": ["/any/repo"]}, db_path=mdb)
             self.assertIn("Global rule", hook["injectSteps"][0]["systemMessage"]["systemMessage"])
 
+    @unittest.skipUnless(shutil.which("gcc") and shutil.which("g++"), "needs gcc/g++")
+    def test_missing_header_is_reported_as_unverified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("m.c", "m.cpp"):
+                p = Path(tmp) / name
+                p.write_text("#include <no_such_sdk.h>\nint main(){ return }\n")
+                _, _, note = post_edit_check.check_file(p)
+                self.assertIn("NOT verified", note)
+                out = post_edit_check.handle_hook_payload({"toolCall": {"args": {"TargetFile": str(p)}}})
+                self.assertIn("NOT verified", out.get("overwriteResult", ""))
+
+    def test_default_txn_skips_rollback_backups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (["init", "-q"], ["config", "user.email", "t@t.local"], ["config", "user.name", "T"]):
+                subprocess.run(["git", *cmd], cwd=repo, check=True)
+            (repo / "a.txt").write_text("base\n")
+            subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-qm", "i"], cwd=repo, check=True)
+            began = shadow_txn.begin_txn(repo)["id"]
+            (repo / "a.txt").write_text("agent\n")
+            backup = shadow_txn.rollback_txn(repo)["safety_backup_id"]
+            self.assertEqual(shadow_txn.rollback_txn(repo)["id"], began)
+            self.assertEqual((repo / "a.txt").read_text(), "base\n")
+            self.assertEqual(shadow_txn.diff_txn(repo)["id"], began)
+            self.assertEqual(shadow_txn.drop_txn(repo)["id"], began)
+            with self.assertRaises(RuntimeError):
+                shadow_txn.rollback_txn(repo)
+            shadow_txn.rollback_txn(repo, backup)  # explicit id still undoes a rollback
+            self.assertEqual((repo / "a.txt").read_text(), "agent\n")
+
+    def test_trace_keeps_timeline_on_clean_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "w.py"
+            script.write_text("def add(a, b):\n    total = a - b\n    return total\nadd(2, 3)\n")
+            res = flight_recorder.trace_python(Path(tmp), [str(script)])
+            self.assertIn("Clean exit", res["report"])
+            self.assertIn("total=-1", res["report"])
+            self.assertNotIn("Failure", res["report"])
+
+    def test_txn_visible_across_plugin_data_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "r"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            (repo / "a.txt").write_text("base\n")
+            saved = os.environ.get("PLUGIN_DATA")
+            try:
+                os.environ["PLUGIN_DATA"] = str(Path(tmp) / "plugin")
+                began = shadow_txn.begin_txn(repo)["id"]
+                os.environ["PLUGIN_DATA"] = str(Path(tmp) / "shell")
+                self.assertEqual(shadow_txn.diff_txn(repo)["id"], began)
+            finally:
+                os.environ.pop("PLUGIN_DATA", None)
+                if saved is not None:
+                    os.environ["PLUGIN_DATA"] = saved
+
+    def test_ab_results_are_archived_not_overwritten(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        import ab_eval
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "live_ab_results.json"
+            ab_eval.write_results(out, {"run": 1})
+            ab_eval.write_results(out, {"run": 2})
+            kept = [json.loads(p.read_text())["run"] for p in Path(tmp).glob("live_ab_results*.json")]
+            self.assertEqual(sorted(kept), [1, 2])
+            dry = Path(tmp) / "metrics.json"
+            ab_eval.write_results(dry, {"run": 1})
+            ab_eval.write_results(dry, {"run": 2})
+            self.assertEqual(len(list(Path(tmp).glob("metrics*.json"))), 1)
+
+    def test_ab_live_detects_globally_enabled_plugin(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        import ab_eval
+
+        self.assertTrue(ab_eval.plugin_enabled_globally("  - codecraft (enabled, 1.0.0)\n"))
+        self.assertFalse(ab_eval.plugin_enabled_globally("  - codecraft (disabled, 1.0.0)\n"))
+        self.assertFalse(ab_eval.plugin_enabled_globally("  - superpowers (enabled, 6.4.1)\n"))
+
     def test_mcp_stdio_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = os.environ.copy()
@@ -492,7 +531,7 @@ class CodeCraftTests(unittest.TestCase):
                 proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n")
                 proc.stdin.flush()
                 resp = json.loads(proc.stdout.readline())
-                self.assertEqual(len(resp["result"]["tools"]), 7)
+                self.assertEqual(len(resp["result"]["tools"]), 5)
             finally:
                 proc.terminate()
                 proc.wait(timeout=3)

@@ -24,6 +24,7 @@ TARGET_ARGV = json.loads(os.environ["CC_TRACE_ARGV"])
 ring = collections.deque(maxlen=MAX_EVENTS)
 prev_locals_by_frame = {}
 captured_exc = None
+last_exc = None
 
 def _short(v):
     try:
@@ -44,7 +45,7 @@ def _in_repo(filename):
     return r.startswith(REPO)
 
 def tracer(frame, event, arg):
-    global captured_exc
+    global captured_exc, last_exc
     fn = frame.f_code.co_filename
     if not _in_repo(fn):
         return None
@@ -75,7 +76,9 @@ def tracer(frame, event, arg):
 
     if event == "exception":
         exc_type, exc_val, _ = arg
-        if not issubclass(exc_type, (StopIteration, GeneratorExit, SystemExit)):
+        # The same object is reported again in every outer frame; keep the innermost one
+        if exc_val is not last_exc and not issubclass(exc_type, (StopIteration, GeneratorExit, SystemExit)):
+            last_exc = exc_val
             cur = {k: _short(v) for k, v in frame.f_locals.items() if not k.startswith("__")}
             captured_exc = {
                 "type": exc_type.__name__,
@@ -117,12 +120,18 @@ sys.exit(exit_code)
 
 
 def _format_timeline(exc: dict | None, events: list[dict], exit_code: int = 0) -> str:
-    if exit_code == 0:
-        handled = f" (caught & handled `{exc['type']}` during run)" if exc else ""
-        return f"## Execution Flight Recorder\n**Status**: Clean exit (`exit_code=0`){handled}."
+    clean = exit_code == 0
+    handled = f" (caught & handled `{exc['type']}` during run)" if clean and exc else ""
+    status = f"**Status**: Clean exit (`exit_code=0`){handled}."
+    if clean:
+        exc = None  # a handled exception is not a failure; still show the timeline
+        if not events:
+            return f"## Execution Flight Recorder\n{status}"
     if not exc and not events:
         return f"## Execution Flight Recorder\n**Status**: Exited with code `{exit_code}` (no repo-local failure captured)."
     lines = ["## Execution Flight Recorder"]
+    if clean:
+        lines.append(status)
     if exc:
         loc = f" at `{exc.get('file', '?')}:{exc.get('line', '?')}` in `{exc.get('fn', '?')}`" if exc.get("file") else ""
         lines.append(f"**Failure**: `{exc['type']}: {exc['message']}`{loc}")
@@ -173,7 +182,8 @@ def trace_python(repo: Path, target_argv: list[str], max_events: int = 25, timeo
             )
             rc = proc.returncode
         except subprocess.TimeoutExpired:
-            return {"ok": False, "error": f"Trace timed out after {timeout}s", "elapsed_ms": round((time.monotonic() - t0) * 1000, 1)}
+            msg = f"Trace timed out after {timeout}s"
+            return {"ok": False, "error": msg, "report": msg, "elapsed_ms": round((time.monotonic() - t0) * 1000, 1)}
 
         data = json.loads(out_file.read_text()) if out_file.is_file() else {"exit_code": rc, "exception": None, "tail_events": []}
         final_rc = data.get("exit_code", rc)

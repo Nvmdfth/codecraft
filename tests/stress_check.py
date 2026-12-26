@@ -13,7 +13,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-import ctxpack  # noqa: E402
 import skeleton  # noqa: E402
 import symindex  # noqa: E402
 
